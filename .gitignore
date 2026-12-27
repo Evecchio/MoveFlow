@@ -1,0 +1,35 @@
+# Secretos y configuraciones locales
+app/.env
+*.env.local
+app/data/wa_auth/
+app/data/wa_allowlist.json
+app/data/wa_jid_map.json
+
+# Base de datos en vivo, uploads y backups locales
+app/data/*.db
+app/data/*.db-shm
+app/data/*.db-wal
+app/data/uploads/
+app/backups/*.sql.gz
+app/backups/*.zip
+
+# Entornos virtuales, dependencias y cachés
+app/.venv/
+.venv/
+app/wa-bridge/node_modules/
+node_modules/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Videos pesados (permanecen en disco, fuera del historial de Git)
+02_videos_y_demo/*.mp4
+*.mov
+*.mkv
+
+# Artefactos derivados y archivos del sistema
+.notebooklm_snapshots/
+.DS_Store
+Thumbs.db
+*.log

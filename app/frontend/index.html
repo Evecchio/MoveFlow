@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monit Tour — Central Operativa 24/7</title>
+  <link rel="stylesheet" href="/styles.css?v=6" />
+</head>
+<body>
+  <!-- LOGIN VIEW -->
+  <main id="login-view" class="login-wrap">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="brand-mark">
+        <div class="brand-avatar" aria-hidden="true">MT</div>
+        <div>
+          <h1 id="login-title" style="margin:0;font-size:1.15rem;">Monit Tour — Central Operativa</h1>
+          <p class="hint" style="margin:2px 0 0;">Panel privado de gestión operativa</p>
+        </div>
+      </div>
+
+      <form id="login-form" method="POST" action="/api/auth/login" aria-labelledby="login-title">
+        <div class="field">
+          <label for="login-email">Correo de administrador <span aria-hidden="true">*</span></label>
+          <input
+            id="login-email"
+            name="email"
+            type="email"
+            class="input"
+            value="sergio@monit-tour.com.ar"
+            autocomplete="username"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          />
+        </div>
+        <div class="field">
+          <label for="login-password">Contraseña <span aria-hidden="true">*</span></label>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            class="input"
+            value="monit2026"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+        <div id="login-error" class="error-text" role="alert"></div>
+        <button id="login-submit" type="submit" class="btn btn-primary" style="width:100%;">Ingresar al Panel CRM</button>
+      </form>
+      <p class="hint" style="margin:0;">
+        Acceso al chat web de pasajeros: <a href="/demo-web.html" target="_blank" rel="noopener" style="color:#7dd3fc;">Abrir chat web</a>.
+      </p>
+    </section>
+  </main>
+
+  <!-- MAIN CRM SHELL -->
+  <div id="crm-shell" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="brand-mark">
+        <div class="brand-avatar" aria-hidden="true">MT</div>
+        <div>
+          <strong style="font-size:1.05rem;">Monit Tour — Central Operativa 24/7</strong>
+          <div class="hint">Gestión Operativa · WhatsApp + Telegram + Web</div>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span id="badge-wa" class="badge badge-amber"><span class="dot"></span> WhatsApp: verificando</span>
+        <span id="badge-ai" class="badge badge-blue">IA: ...</span>
+        <span id="badge-tg" class="badge badge-muted">Telegram: ...</span>
+        <a href="/demo-web.html" target="_blank" rel="noopener" class="btn btn-sm">Chat Web</a>
+        <button id="btn-refresh" type="button" class="btn btn-sm">Actualizar</button>
+        <button id="btn-logout" type="button" class="btn btn-sm btn-danger">Salir</button>
+      </div>
+    </header>
+
+    <div class="tablist" role="tablist" aria-label="Secciones de la Central Operativa">
+      <button type="button" role="tab" id="tab-kanban" aria-selected="true" data-panel="panel-kanban">
+        Tablero Kanban <span id="count-approvals" class="badge badge-amber" hidden>0</span>
+      </button>
+      <button type="button" role="tab" id="tab-inbox" aria-selected="false" data-panel="panel-inbox">
+        Bandeja en Vivo
+      </button>
+      <button type="button" role="tab" id="tab-pricing" aria-selected="false" data-panel="panel-pricing">
+        Lista de Precios
+      </button>
+      <button type="button" role="tab" id="tab-ops" aria-selected="false" data-panel="panel-ops">
+        Choferes y Seguimiento
+      </button>
+      <button type="button" role="tab" id="tab-whatsapp" aria-selected="false" data-panel="panel-whatsapp">
+        WhatsApp QR y Seguridad
+      </button>
+      <button type="button" role="tab" id="tab-metrics" aria-selected="false" data-panel="panel-metrics">
+        Resumen Semanal
+      </button>
+    </div>
+
+    <!-- PANEL 1: KANBAN -->
+    <section id="panel-kanban" role="tabpanel" aria-labelledby="tab-kanban">
+      <div class="panel-inner">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Tablero de Traslados (Doble Confirmación + Aceptación de Chofer)</h2>
+              <p class="hint" style="margin:2px 0 0;">Paso 1: aprobá/editá presupuesto. Paso 2: despachá chofer recomendado o elegido. Paso 3: el chofer acepta en Telegram y se notifica al pasajero.</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span id="mode-badge" class="badge badge-blue">Modo: ...</span>
+              <button type="button" id="btn-toggle-mode" class="btn btn-sm">Cambiar a Modo Híbrido 24/7</button>
+            </div>
+          </div>
+          <div id="kanban-board" class="kanban-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 2: LIVE INBOX -->
+    <section id="panel-inbox" role="tabpanel" aria-labelledby="tab-inbox" hidden>
+      <div class="panel-inner">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Bandeja de Chats en Vivo (WhatsApp + Widget Web)</h2>
+              <p class="hint" style="margin:2px 0 0;">Pausá la IA en cualquier charla para responder manualmente directo al celular o navegador del pasajero.</p>
+            </div>
+          </div>
+          <div class="inbox-grid">
+            <div id="customer-list" class="customer-list" aria-label="Conversaciones"></div>
+            <div class="chat-pane">
+              <div id="chat-header" class="chat-header">
+                <span class="hint">Seleccioná una conversación a la izquierda</span>
+              </div>
+              <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+              <form id="manual-reply-form" class="chat-form">
+                <label for="manual-reply-input" class="hint" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;">Responder como Sergio</label>
+                <input id="manual-reply-input" name="content" type="text" class="input" placeholder="Escribí una respuesta manual como Sergio..." disabled />
+                <button id="manual-reply-btn" type="submit" class="btn btn-primary" disabled>Enviar</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 3: PRICING -->
+    <section id="panel-pricing" role="tabpanel" aria-labelledby="tab-pricing" hidden>
+      <div class="panel-inner">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Lista de Precios Vigente (Efecto Inmediato)</h2>
+              <p class="hint" style="margin:2px 0 0;">Cualquier cambio que guardes se aplica al instante en la siguiente cotización de WhatsApp y Web.</p>
+            </div>
+            <button id="btn-save-pricing" type="button" class="btn btn-primary">Guardar Lista de Precios</button>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="pricing-caption" class="table-wrapper">
+            <table class="pricing-table">
+              <caption id="pricing-caption">Tarifario base de Monit Tour en ARS por zona/servicio y categoría de vehículo</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Zona o Servicio</th>
+                  <th scope="col">Vehículo</th>
+                  <th scope="col" class="num">Tarifa Base (ARS)</th>
+                  <th scope="col" class="num">Extra por km (ARS)</th>
+                  <th scope="col">Moneda</th>
+                </tr>
+              </thead>
+              <tbody id="pricing-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 4: DRIVERS & FLOW SIMULATOR -->
+    <section id="panel-ops" role="tabpanel" aria-labelledby="tab-ops" hidden>
+      <div class="panel-inner">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head">
+              <h2>Choferes Activos</h2>
+            </div>
+            <div id="drivers-list" style="display:flex;flex-direction:column;gap:8px;margin-block-end:16px;"></div>
+            <form id="driver-form" aria-label="Agregar chofer">
+              <h3 style="margin:0 0 10px;font-size:0.95rem;">Agregar Chofer</h3>
+              <div class="field">
+                <label for="drv-name">Nombre y apellido <span aria-hidden="true">*</span></label>
+                <input id="drv-name" name="name" class="input" required placeholder="Ej: Juan Pérez" />
+              </div>
+              <div class="field">
+                <label for="drv-phone">WhatsApp (formato internacional sin +)</label>
+                <input id="drv-phone" name="phone" class="input" inputmode="numeric" placeholder="5491112345678" />
+              </div>
+              <div class="field">
+                <label for="drv-tg">Telegram Chat ID (opcional)</label>
+                <input id="drv-tg" name="telegram_chat_id" class="input" inputmode="numeric" placeholder="Ej: 123456789" />
+              </div>
+              <div class="field">
+                <label for="drv-veh">Vehículo habitual</label>
+                <select id="drv-veh" name="vehicle_type" class="select">
+                  <option value="auto">Auto ejecutivo</option>
+                  <option value="minivan">Minivan</option>
+                  <option value="combi_19">Combi hasta 19 pax</option>
+                </select>
+              </div>
+              <div class="two-col" style="gap:10px;">
+                <div class="field">
+                  <label for="drv-model">Modelo de vehículo (opcional)</label>
+                  <input id="drv-model" name="vehicle_model" class="input" placeholder="Ej: Mercedes Sprinter / Corolla" />
+                </div>
+                <div class="field">
+                  <label for="drv-plate">Patente (opcional)</label>
+                  <input id="drv-plate" name="license_plate" class="input" placeholder="Ej: AE 432 KL" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">Guardar Chofer</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Seguimiento Operativo de Traslados</h2>
+                <p class="hint" style="margin:2px 0 0;">Enviá confirmaciones previas, avisos de cambio de vuelo en Ezeiza/Aeroparque, oferta de regreso o solicitud de calificación sobre cualquier traslado activo.</p>
+              </div>
+            </div>
+            <div class="field">
+              <label for="sim-booking">Traslado seleccionado</label>
+              <select id="sim-booking" class="select"></select>
+            </div>
+            <div class="two-col" style="gap:10px;margin-block-end:12px;">
+              <div class="field" style="margin-block-end:0;">
+                <label for="op-delay-min">Demora de vuelo (minutos)</label>
+                <input id="op-delay-min" type="text" inputmode="numeric" class="input tabular" value="45" />
+              </div>
+              <div class="field" style="margin-block-end:0;">
+                <label for="op-new-eta">Nuevo horario estimado de arribo</label>
+                <input id="op-new-eta" type="text" class="input" value="19:20 hs" />
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-block-end:14px;">
+              <button type="button" class="btn" data-sim="reminder_24h">Enviar confirmación 24 hs</button>
+              <button type="button" class="btn" data-sim="reminder_3h">Enviar confirmación 3 hs</button>
+              <button type="button" class="btn btn-amber" data-sim="flight_delay">Notificar demora de vuelo</button>
+              <button type="button" class="btn" data-sim="return_offer_48h">Ofrecer viaje de vuelta (48 hs)</button>
+              <button type="button" class="btn btn-primary" data-sim="rating_request">Solicitar calificación 1–5</button>
+              <button type="button" class="btn" data-sim="weekly_summary">Enviar resumen semanal</button>
+            </div>
+            <pre id="sim-output" class="hint" style="background:var(--surface-3);padding:12px;border-radius:8px;border:1px solid var(--border);overflow:auto;max-height:220px;margin:0;">Seleccioná un traslado y elegí la acción operativa a enviar.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 5: WHATSAPP QR & SECURITY -->
+    <section id="panel-whatsapp" role="tabpanel" aria-labelledby="tab-whatsapp" hidden>
+      <div class="panel-inner">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Conexión WhatsApp por QR (Local)</h2>
+                <p class="hint" style="margin:2px 0 0;">Escaneá desde WhatsApp → Dispositivos vinculados → Vincular dispositivo.</p>
+              </div>
+              <button id="btn-wa-logout" type="button" class="btn btn-sm btn-danger">Desvincular / Nuevo QR</button>
+            </div>
+            <div id="qr-container" class="qr-box">
+              <p class="hint">Cargando estado del puente WhatsApp...</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Lista Blanca de Seguridad (Protección de tu Número)</h2>
+                <p class="hint" style="margin:2px 0 0;">Mantené activada la lista blanca para que el bot SOLO responda a tus números de prueba y nunca toque contactos personales ni grupos.</p>
+              </div>
+            </div>
+            <form id="allowlist-form">
+              <div style="display:flex;align-items:center;gap:10px;margin-block-end:14px;">
+                <input id="wa-allowlist-only" type="checkbox" checked style="width:18px;height:18px;accent-color:var(--primary);" />
+                <label for="wa-allowlist-only" style="font-weight:600;">Activar lista blanca estricta (recomendado)</label>
+              </div>
+              <div class="field">
+                <label for="wa-allowed-numbers">Números habilitados para prueba (uno por línea o separados por coma)</label>
+                <textarea id="wa-allowed-numbers" class="textarea" rows="4" placeholder="Ej: 5491125962002"></textarea>
+                <span class="hint">Podés agregar tu propio número para probar en "Mensajes a vos mismo" o un segundo celular.</span>
+              </div>
+              <button type="submit" class="btn btn-primary">Guardar Lista Blanca en Vivo</button>
+            </form>
+            <div id="ignored-box" style="margin-block-start:16px;" hidden>
+              <h3 style="margin:0 0 8px;font-size:0.9rem;color:#fbbf24;">Mensajes recientes bloqueados por la Lista Blanca</h3>
+              <div id="ignored-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+            </div>
+            <hr style="border:0;border-block-start:1px solid var(--border);margin:18px 0;" />
+            <h3 style="margin:0 0 8px;font-size:0.95rem;">Salud del Sistema (<code>/api/health</code>)</h3>
+            <pre id="health-json" class="hint" style="background:var(--surface-3);padding:12px;border-radius:8px;border:1px solid var(--border);overflow:auto;max-height:180px;margin:0;"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 6: WEEKLY METRICS -->
+    <section id="panel-metrics" role="tabpanel" aria-labelledby="tab-metrics" hidden>
+      <div class="panel-inner">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Resumen Semanal de Resultados (Lunes 08:00 hs)</h2>
+              <p class="hint" style="margin:2px 0 0;">Indicadores reales calculados sobre la base de datos local de los últimos 7 días.</p>
+            </div>
+            <button id="btn-send-weekly" type="button" class="btn btn-primary">Disparar Resumen a Telegram</button>
+          </div>
+          <div id="kpi-grid" class="kpi-grid"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- NATIVE MODAL DIALOG: Paso 1 — Aprobar / Ajustar Presupuesto -->
+  <dialog id="approve-dialog" closedby="any" aria-labelledby="approve-dialog-title">
+    <h1 id="approve-dialog-title">Paso 1 — Aprobar y Enviar Presupuesto</h1>
+    <p id="approve-dialog-desc" class="hint" style="margin-block-start:0;"></p>
+    <p id="approve-dialog-rec" class="badge badge-blue" style="display:inline-flex;margin-block-end:12px;" hidden></p>
+    <form id="approve-form" method="dialog">
+      <div class="field">
+        <label for="approve-price">Tarifa a enviar al pasajero (ARS) <span aria-hidden="true">*</span></label>
+        <input id="approve-price" name="estimated_price" type="text" inputmode="numeric" class="input tabular" required autofocus />
+      </div>
+      <div class="field">
+        <label for="approve-note">Nota opcional para el pasajero (ej. seña o peajes)</label>
+        <input id="approve-note" name="note" type="text" class="input" placeholder="Ej: Sin seña previa / Incluye peajes." />
+      </div>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn">Cancelar</button>
+        <button type="submit" value="confirm" class="btn btn-primary">Aprobar y Enviar Presupuesto</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- NATIVE MODAL DIALOG: Paso 2 — Editar y Despachar al Chofer -->
+  <dialog id="dispatch-dialog" closedby="any" aria-labelledby="dispatch-dialog-title">
+    <h1 id="dispatch-dialog-title">Paso 2 — Confirmar y Despachar Chofer</h1>
+    <p id="dispatch-dialog-desc" class="hint" style="margin-block-start:0;"></p>
+    <p id="dispatch-dialog-rec" class="badge badge-green" style="display:inline-flex;margin-block-end:12px;" hidden></p>
+    <form id="dispatch-form" method="dialog">
+      <div class="field">
+        <label for="dispatch-driver">Chofer asignado <span aria-hidden="true">*</span></label>
+        <select id="dispatch-driver" name="driver_id" class="select" required autofocus></select>
+      </div>
+      <div class="field">
+        <label for="dispatch-datetime">Fecha y horario</label>
+        <input id="dispatch-datetime" name="pickup_datetime" type="text" class="input" />
+      </div>
+      <div class="field">
+        <label for="dispatch-price">Tarifa final (ARS)</label>
+        <input id="dispatch-price" name="estimated_price" type="text" inputmode="numeric" class="input tabular" />
+      </div>
+      <div class="field">
+        <label for="dispatch-note">Nota operativa opcional</label>
+        <input id="dispatch-note" name="note" type="text" class="input" placeholder="Ej: Cartel con nombre en Hall de arribos." />
+      </div>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn">Cancelar</button>
+        <button type="submit" value="confirm" class="btn btn-primary">Confirmar y Notificar Chofer + Pasajero</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-bar" class="toast-bar" role="status" aria-live="polite"></div>
+
+  <script src="/app.js?v=6"></script>
+</body>
+</html>

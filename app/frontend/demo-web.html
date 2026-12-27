@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monit Tour — Sitio Demo con Widget Embebido</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="app-shell" style="max-width:860px;padding-block:48px;">
+    <section class="card" style="padding:28px;">
+      <div class="brand-mark" style="margin-block-end:12px;">
+        <div class="brand-avatar" aria-hidden="true">MT</div>
+        <div>
+          <h1 style="margin:0;font-size:1.4rem;">Monit Tour Buenos Aires — Traslados Privados 24/7</h1>
+          <p class="hint" style="margin:2px 0 0;">Página de prueba para validar el widget embebible con sesiones aisladas</p>
+        </div>
+      </div>
+      <p style="color:#cbd5e1;">
+        Abrí el botón verde <strong>"Cotizar Traslado 24/7"</strong> abajo a la derecha para chatear como pasajero.
+        Si abrís esta misma página en una ventana incógnito, tendrás un <code>session_id</code> completamente independiente
+        (criterio de aceptación de aislamiento de sesiones).
+      </p>
+      <div class="card" style="background:var(--surface-2);margin-block:16px;">
+        <h2 style="margin:0 0 8px;font-size:0.95rem;">Ejemplos rápidos para copiar y pegar en el chat:</h2>
+        <ul style="margin:0;padding-inline-start:18px;color:#cbd5e1;display:flex;flex-direction:column;gap:6px;">
+          <li><strong>Estándar (Minivan automática):</strong> <code>Hola! Necesito traslado desde Palermo hasta Ezeiza mañana 14:30 hs, somos 4 pasajeros con 6 valijas grandes, vuelo AR1304.</code></li>
+          <li><strong>Inglés (Auto ejecutivo):</strong> <code>Hello! I need a transfer from Recoleta to Aeroparque tomorrow 11:00, 2 passengers, 2 large bags.</code></li>
+          <li><strong>Viaje especial (&gt;50 km — bloquea precio hasta aprobación de Sergio):</strong> <code>Hola, quiero viajar desde Belgrano hasta Rosario (300 km) el viernes 09:00 hs, somos 6 pasajeros con 6 valijas grandes.</code></li>
+        </ul>
+      </div>
+      <a href="/" class="btn btn-primary">Volver al Panel CRM de Sergio</a>
+    </section>
+  </main>
+  <script src="/widget.js" data-api=""></script>
+</body>
+</html>

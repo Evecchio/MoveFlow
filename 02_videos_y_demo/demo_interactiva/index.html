@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monit Tour — Demo Interactiva en Vivo</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #162033;
+      --surface-3: #0b1220;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #22c55e;
+      --primary-dark: #16a34a;
+      --primary-fg: #052e16;
+      --blue: #38bdf8;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      font-size: 14px;
+    }
+    .container { max-width: 1280px; margin: 0 auto; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+    .header { padding: 16px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    p.sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+    .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
+    .badge-green { background: rgba(34,197,94,.16); color: #4ade80; border: 1px solid rgba(34,197,94,.35); }
+    .badge-blue { background: rgba(56,189,248,.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,.35); }
+    .badge-amber { background: rgba(245,158,11,.16); color: #fbbf24; border: 1px solid rgba(245,158,11,.35); }
+    .badge-red { background: rgba(239,68,68,.16); color: #f87171; border: 1px solid rgba(239,68,68,.35); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; display: inline-block; }
+
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: .15s ease;
+    }
+    .btn:hover { border-color: var(--primary); }
+    .btn-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .btn-primary:hover { background: #4ade80; }
+    .btn-amber { background: rgba(245,158,11,.12); color: #fbbf24; border-color: rgba(245,158,11,.5); }
+    .btn-amber:hover { background: rgba(245,158,11,.22); }
+    .btn-outline-green { background: transparent; color: #4ade80; border-color: #22c55e; }
+    .btn-outline-green:hover { background: #22c55e; color: #052e16; }
+
+    .scenarios { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+    .scenarios-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+    .scenarios-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .sc-btn {
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      cursor: pointer;
+      transition: .15s ease;
+    }
+    .sc-btn:hover { border-color: var(--primary); transform: translateY(-1px); }
+    .sc-btn strong { display: block; font-size: 13px; margin-bottom: 2px; }
+    .sc-btn span { font-size: 12px; color: var(--muted); }
+
+    .main-grid { display: grid; grid-template-columns: 5fr 7fr; gap: 16px; align-items: start; }
+
+    /* WhatsApp column */
+    .wa-card { overflow: hidden; display: flex; flex-direction: column; }
+    .wa-head { padding: 12px 16px; background: #075e54; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .wa-head-left { display: flex; align-items: center; gap: 10px; }
+    .wa-avatar { width: 38px; height: 38px; border-radius: 50%; background: #25d366; color: #052e16; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 13px; }
+    .wa-title { font-weight: 700; font-size: 14px; color: #ffffff; }
+    .wa-sub { font-size: 12px; color: #d1fae5; }
+    .wa-body { height: 430px; overflow-y: auto; padding: 14px; background: var(--surface-3); display: flex; flex-direction: column; gap: 10px; }
+    .msg-row { display: flex; }
+    .msg-row.client { justify-content: flex-end; }
+    .msg-row.bot { justify-content: flex-start; }
+    .bubble { max-width: 88%; padding: 9px 12px; border-radius: 12px; font-size: 13px; white-space: pre-line; }
+    .bubble.bot { background: var(--surface); border: 1px solid var(--border); border-top-left-radius: 4px; }
+    .bubble.client { background: #14532d; border: 1px solid #166534; color: #f0fdf4; border-top-right-radius: 4px; }
+    .bubble-meta { font-size: 11px; font-weight: 700; color: #4ade80; margin-bottom: 4px; }
+    .bubble-time { font-size: 11px; color: var(--muted); text-align: right; margin-top: 4px; }
+    .bubble.client .bubble-time { color: #bbf7d0; }
+    .quick-bar { padding: 8px 12px; background: var(--surface-2); border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px; }
+    .quick-bar.hidden { display: none; }
+    .wa-form { padding: 10px 12px; background: var(--surface); border-top: 1px solid var(--border); display: flex; gap: 8px; }
+    .wa-input {
+      flex: 1;
+      min-width: 0;
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-3);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .wa-input:focus { border-color: var(--primary); }
+
+    /* Right control panel */
+    .tabs { padding: 12px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px; }
+    .tab-btn { padding: 7px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .tab-btn.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .tab-btn:not(.active):hover { color: var(--text); border-color: var(--primary); }
+    .tab-panel { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .tab-panel.hidden { display: none; }
+    .panel-head { padding-bottom: 10px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+
+    .feed-item { padding: 14px; border-radius: 11px; border: 1px solid var(--border); background: var(--surface-2); display: flex; flex-direction: column; gap: 8px; }
+    .feed-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    .price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .price-box { padding: 14px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .price-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+    .num-input { width: 108px; text-align: right; font-family: ui-monospace, monospace; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-3); color: var(--text); font-size: 13px; }
+    .num-input:focus { outline: none; border-color: var(--primary); }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .kpi-card { padding: 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+    .kpi-val { font-size: 20px; font-weight: 800; font-family: ui-monospace, monospace; margin-top: 4px; }
+    .roi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+
+    @media (max-width: 960px) {
+      .scenarios-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .main-grid { grid-template-columns: 1fr; }
+      .price-grid, .kpi-grid, .roi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 560px) {
+      .scenarios-grid, .price-grid, .kpi-grid, .roi-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Header -->
+    <header class="card header">
+      <div>
+        <div class="title-row">
+          <h1>Monit Tour · Demo Interactiva en Vivo</h1>
+          <span class="badge badge-green"><span class="dot"></span> Central 24/7 Activa</span>
+          <span class="badge badge-blue">ES · EN · PT</span>
+        </div>
+        <p class="sub">Simulador completo: WhatsApp 24/7 conectado a la planilla editable de Sergio, aprobaciones en 1 clic, radar de vuelos y seguimiento de vuelta.</p>
+      </div>
+      <button id="btn-reset" class="btn" type="button">Reiniciar demo</button>
+    </header>
+
+    <!-- Scenarios -->
+    <section class="card scenarios">
+      <div class="scenarios-head">
+        <strong>ESCENARIOS RÁPIDOS (1 CLIC PARA PROBAR EN VIVO)</strong>
+        <span>También podés escribir cualquier consulta libre en el chat</span>
+      </div>
+      <div class="scenarios-grid">
+        <button class="sc-btn" type="button" onclick="runScenario('audio_eze')">
+          <strong>1. Audio nocturno a Ezeiza (ES)</strong>
+          <span>4 pax + 6 valijas + perro · 05:30 hs</span>
+        </button>
+        <button class="sc-btn" type="button" onclick="runScenario('tourist_en')">
+          <strong>2. Turista en inglés con vuelo</strong>
+          <span>EZE → Palermo · Vuelo AA907</span>
+        </button>
+        <button class="sc-btn" type="button" onclick="runScenario('long_distance')">
+          <strong>3. Viaje largo a Rosario (OK Sergio)</strong>
+          <span>14 pax en Sprinter · Aprobación manual</span>
+        </button>
+        <button class="sc-btn" type="button" onclick="runScenario('tourist_pt')">
+          <strong>4. Familia brasilera al Puerto (PT)</strong>
+          <span>Recoleta → Buquebus · Isofix</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Main 2 columns -->
+    <div class="main-grid">
+
+      <!-- WhatsApp Column -->
+      <section class="card wa-card">
+        <div class="wa-head">
+          <div class="wa-head-left">
+            <div class="wa-avatar">MT</div>
+            <div>
+              <div class="wa-title">Monit Tour · Reservas 24 hs</div>
+              <div class="wa-sub">WhatsApp del Cliente · Respuesta &lt; 1 min</div>
+            </div>
+          </div>
+          <span id="chat-lang-badge" class="badge badge-blue">ES</span>
+        </div>
+
+        <div id="chat-messages" class="wa-body"></div>
+        <div id="client-quick-actions" class="quick-bar hidden"></div>
+
+        <form id="chat-form" class="wa-form">
+          <input id="chat-input" class="wa-input" type="text" placeholder="Escribí como cliente (ej: 5 personas y 6 valijas a Ezeiza 23 hs)..." />
+          <button class="btn btn-primary" type="submit">Enviar</button>
+        </form>
+      </section>
+
+      <!-- Control Center Column -->
+      <section class="card" style="overflow:hidden;">
+        <div class="tabs">
+          <button id="tab-sergio" class="tab-btn active" type="button" onclick="switchTab('sergio')">
+            Celular de Sergio
+            <span id="pending-badge" class="badge badge-amber" style="display:none; padding:1px 6px;">0</span>
+          </button>
+          <button id="tab-prices" class="tab-btn" type="button" onclick="switchTab('prices')">Planilla de Tarifas (Editable)</button>
+          <button id="tab-radar" class="tab-btn" type="button" onclick="switchTab('radar')">Agenda y Radar de Vuelos</button>
+          <button id="tab-roi" class="tab-btn" type="button" onclick="switchTab('roi')">Resumen Semanal (ROI)</button>
+        </div>
+
+        <!-- Tab 1: Sergio -->
+        <div id="panel-sergio" class="tab-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Canal interno de Sergio (Aprobaciones en 1 clic)</h2>
+              <p class="sub">Los traslados estándar se cotizan solos. Solo caen acá los viajes especiales (&gt;50 km), demoras de vuelos o ausencias.</p>
+            </div>
+          </div>
+          <div id="sergio-feed" style="display:flex; flex-direction:column; gap:10px;"></div>
+        </div>
+
+        <!-- Tab 2: Prices -->
+        <div id="panel-prices" class="tab-panel hidden">
+          <div class="panel-head">
+            <div>
+              <h2>Planilla Maestra de Tarifas (Google Sheets)</h2>
+              <p class="sub">Cambiá cualquier precio acá como haría Sergio cuando sube la nafta: la próxima consulta usa el nuevo precio al instante.</p>
+            </div>
+            <span id="price-saved-toast" class="badge badge-green" style="display:none;">Tarifario actualizado en vivo</span>
+          </div>
+
+          <div class="price-grid">
+            <div class="price-box">
+              <strong style="font-size:12px; color:var(--muted); text-transform:uppercase;">Tarifas Base Sedán (ARS)</strong>
+              <label class="price-label"><span>CABA ↔ Ezeiza (EZE)</span><input id="rate-eze" class="num-input" type="number" step="1000" value="58000" /></label>
+              <label class="price-label"><span>CABA ↔ Aeroparque (AEP)</span><input id="rate-aep" class="num-input" type="number" step="1000" value="28000" /></label>
+              <label class="price-label"><span>CABA ↔ Puerto / Buquebus</span><input id="rate-port" class="num-input" type="number" step="1000" value="25000" /></label>
+              <label class="price-label"><span>Recargo Nocturno (22–06 hs)</span><input id="rate-night" class="num-input" type="number" step="500" value="9000" /></label>
+            </div>
+            <div class="price-box">
+              <strong style="font-size:12px; color:var(--muted); text-transform:uppercase;">Reglas de Vehículo y Extras</strong>
+              <label class="price-label"><span>Mult. Minivan (5–7 pax / +4 valijas)</span><input id="mult-minivan" class="num-input" type="number" step="0.05" value="1.45" /></label>
+              <label class="price-label"><span>Mult. Sprinter (8–19 pax)</span><input id="mult-sprinter" class="num-input" type="number" step="0.05" value="2.30" /></label>
+              <label class="price-label"><span>Adicional parada extra (ARS)</span><input id="rate-stop" class="num-input" type="number" step="500" value="6500" /></label>
+              <label class="price-label"><span>Tipo de cambio ref. (ARS/USD)</span><input id="rate-fx" class="num-input" type="number" step="10" value="1250" /></label>
+            </div>
+          </div>
+
+          <div class="feed-item" style="flex-direction:row; justify-content:space-between; align-items:center; flex-wrap:wrap;">
+            <span class="muted"><strong>Regla anti-error:</strong> la IA nunca inventa tarifas. Esta planilla calcula el precio exacto.</span>
+            <button class="btn btn-primary" type="button" onclick="savePrices()">Aplicar cambios ahora</button>
+          </div>
+        </div>
+
+        <!-- Tab 3: Radar -->
+        <div id="panel-radar" class="tab-panel hidden">
+          <div class="panel-head">
+            <div>
+              <h2>Reservas Activas, Radar de Vuelos y Automatizaciones</h2>
+              <p class="sub">Dispará eventos reales (demora de vuelo, confirmación 3h, oferta de vuelta o pedido de reseña) y mirá cómo reaccionan el chat y Sergio.</p>
+            </div>
+          </div>
+          <div id="bookings-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+        </div>
+
+        <!-- Tab 4: ROI -->
+        <div id="panel-roi" class="tab-panel hidden">
+          <div class="panel-head">
+            <div>
+              <h2>Reporte Semanal Automático para Sergio</h2>
+              <p class="sub">Cada lunes a las 08:00 Sergio recibe estos números en su celular (se actualizan en vivo con cada prueba que hacés).</p>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="muted">Cotizadas &lt; 1 min</div>
+              <div id="kpi-quotes" class="kpi-val">34</div>
+              <div style="font-size:12px; color:#4ade80;">11 fuera de horario</div>
+            </div>
+            <div class="kpi-card">
+              <div class="muted">Reservas confirmadas</div>
+              <div id="kpi-confirmed" class="kpi-val">14</div>
+              <div class="muted">Sin intervención manual</div>
+            </div>
+            <div class="kpi-card">
+              <div class="muted">Demoras / No-shows evitados</div>
+              <div id="kpi-saved-events" class="kpi-val">3</div>
+              <div style="font-size:12px; color:#fbbf24;">Choferes a tiempo</div>
+            </div>
+            <div class="kpi-card">
+              <div class="muted">Horas liberadas</div>
+              <div id="kpi-hours" class="kpi-val">14,5 h</div>
+              <div class="muted">Solo esta semana</div>
+            </div>
+          </div>
+
+          <div class="feed-item">
+            <div class="feed-row">
+              <strong style="font-size:12px; color:var(--muted); text-transform:uppercase;">Impacto Económico Estimado (esta semana + tus pruebas)</strong>
+              <span class="badge badge-green">Retorno positivo desde el mes 1</span>
+            </div>
+            <div class="roi-grid">
+              <div class="kpi-card" style="background:var(--surface);">
+                <div class="muted">Facturación cotizada / recuperada</div>
+                <div id="kpi-revenue" class="kpi-val" style="font-size:17px; color:#4ade80;">ARS 1.180.000</div>
+              </div>
+              <div class="kpi-card" style="background:var(--surface);">
+                <div class="muted">Costo operativo mensual estimado</div>
+                <div class="kpi-val" style="font-size:17px;">USD 20 – 35</div>
+              </div>
+              <div class="kpi-card" style="background:var(--surface);">
+                <div class="muted">Reseñas 5⭐ en Google Maps</div>
+                <div id="kpi-reviews" class="kpi-val" style="font-size:17px;">+5 nuevas</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      rates: { eze: 58000, aep: 28000, port: 25000, night: 9000, minivan: 1.45, sprinter: 2.30, stop: 6500, fx: 1250 },
+      kpi: { quotes: 34, confirmed: 14, savedEvents: 3, hours: 14.5, revenueArs: 1180000, reviews: 5 },
+      pendingApprovals: [],
+      sergioAlerts: [],
+      bookings: [
+        {
+          id: 'MT-1042', client: 'Sarah Johnson', lang: 'EN', route: 'Ezeiza (EZE) → Palermo',
+          datetime: 'Mañana · 09:40 hs', vehicle: 'Sedán Ejecutivo (2 pax · 3 valijas)',
+          flight: 'AA907', flightStatus: 'En horario', delayed: false, priceArs: 58000, returnSent: false, reviewSent: false
+        }
+      ],
+      lastQuote: null
+    };
+
+    const formatARS = v => 'ARS ' + Math.round(v).toLocaleString('es-AR');
+    const formatUSD = a => 'USD ' + Math.round(a / state.rates.fx);
+    const nowTime = () => new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+
+    function switchTab(tab) {
+      ['sergio', 'prices', 'radar', 'roi'].forEach(t => {
+        document.getElementById('panel-' + t).classList.toggle('hidden', t !== tab);
+        document.getElementById('tab-' + t).classList.toggle('active', t === tab);
+      });
+    }
+
+    function addChatMessage(sender, text, meta = '') {
+      const box = document.getElementById('chat-messages');
+      const row = document.createElement('div');
+      row.className = 'msg-row ' + sender;
+      const b = document.createElement('div');
+      b.className = 'bubble ' + sender;
+      b.innerHTML = `${meta ? `<div class="bubble-meta">${meta}</div>` : ''}<div>${text}</div><div class="bubble-time">${nowTime()}</div>`;
+      row.appendChild(b);
+      box.appendChild(row);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setQuickActions(actions) {
+      const bar = document.getElementById('client-quick-actions');
+      bar.innerHTML = '';
+      if (!actions || !actions.length) { bar.classList.add('hidden'); return; }
+      bar.classList.remove('hidden');
+      actions.forEach(a => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-outline-green';
+        btn.textContent = a.label;
+        btn.onclick = () => { setQuickActions([]); a.onClick(); };
+        bar.appendChild(btn);
+      });
+    }
+
+    function updateKPIs() {
+      document.getElementById('kpi-quotes').textContent = state.kpi.quotes;
+      document.getElementById('kpi-confirmed').textContent = state.kpi.confirmed;
+      document.getElementById('kpi-saved-events').textContent = state.kpi.savedEvents;
+      document.getElementById('kpi-hours').textContent = state.kpi.hours.toFixed(1).replace('.', ',') + ' h';
+      document.getElementById('kpi-revenue').textContent = formatARS(state.kpi.revenueArs);
+      document.getElementById('kpi-reviews').textContent = '+' + state.kpi.reviews + ' nuevas';
+    }
+
+    function renderSergioFeed() {
+      const feed = document.getElementById('sergio-feed');
+      const badge = document.getElementById('pending-badge');
+      const pending = state.pendingApprovals.filter(p => p.status === 'pending').length;
+      badge.textContent = pending;
+      badge.style.display = pending > 0 ? 'inline-flex' : 'none';
+      feed.innerHTML = '';
+
+      if (!state.pendingApprovals.length && !state.sergioAlerts.length) {
+        feed.innerHTML = `<div class="feed-item" style="text-align:center; border-style:dashed;">
+          <strong>Todo tranquilo en la central</strong>
+          <span class="muted">Tocá <strong>"3. Viaje largo a Rosario"</strong> arriba o simulá una demora en <strong>Agenda y Radar de Vuelos</strong> para ver cómo llegan las tarjetas de 1 clic al celular de Sergio.</span>
+        </div>`;
+        return;
+      }
+
+      state.pendingApprovals.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'feed-item';
+        div.innerHTML = `
+          <div class="feed-row">
+            <strong>${item.title}</strong>
+            <span class="badge ${item.status === 'pending' ? 'badge-amber' : 'badge-green'}">${item.status === 'pending' ? 'Requiere OK de Sergio' : 'Aprobado y enviado'}</span>
+          </div>
+          <div class="muted"><strong>Trayecto:</strong> ${item.route}<br><strong>Detalle:</strong> ${item.details}<br><strong>Motivo:</strong> ${item.reason}</div>
+          ${item.status === 'pending' ? `
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:4px;">
+              <label class="muted">Monto (ARS): <input id="approval-price-${item.id}" class="num-input" type="number" step="5000" value="${item.suggestedArs}" /></label>
+              <button class="btn btn-primary" type="button" onclick="approveRequest('${item.id}')">Aprobar y enviar presupuesto</button>
+            </div>
+          ` : `<div class="mono" style="font-size:12px; color:#4ade80;">Enviado al cliente por ${formatARS(item.finalArs)} (seña 30% por ser &gt;50 km).</div>`}
+        `;
+        feed.appendChild(div);
+      });
+
+      state.sergioAlerts.forEach(al => {
+        const div = document.createElement('div');
+        div.className = 'feed-item';
+        const cls = al.level === 'warning' ? 'badge-amber' : al.level === 'error' ? 'badge-red' : 'badge-green';
+        div.innerHTML = `
+          <div class="feed-row"><strong>${al.title}</strong><span class="badge ${cls}">${al.tag}</span></div>
+          <div class="muted">${al.body}</div>
+          <div class="muted">${al.time}</div>
+        `;
+        feed.appendChild(div);
+      });
+    }
+
+    function renderBookings() {
+      const list = document.getElementById('bookings-list');
+      list.innerHTML = '';
+      state.bookings.forEach(b => {
+        const div = document.createElement('div');
+        div.className = 'feed-item';
+        const fBadge = b.flight
+          ? (b.delayed ? `<span class="badge badge-red">Vuelo ${b.flight}: Demorado +1h 15m</span>` : `<span class="badge badge-green">Vuelo ${b.flight}: ${b.flightStatus}</span>`)
+          : `<span class="badge badge-blue">Traslado urbano / puerto</span>`;
+        div.innerHTML = `
+          <div class="feed-row"><strong>${b.id} · ${b.client} (${b.lang})</strong>${fBadge}</div>
+          <div class="muted"><strong>Ruta:</strong> ${b.route} · <strong>Fecha:</strong> ${b.datetime}<br><strong>Vehículo:</strong> ${b.vehicle} · <strong>Tarifa:</strong> <span class="mono" style="color:var(--text);">${formatARS(b.priceArs)}</span></div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:4px;">
+            ${b.flight && !b.delayed ? `<button class="btn btn-amber" type="button" onclick="simulateFlightDelay('${b.id}')">Simular demora de vuelo (+1h 15m)</button>` : ''}
+            <button class="btn" type="button" onclick="simulateReminder('${b.id}')">Disparar confirmación 3h antes</button>
+            ${!b.returnSent ? `<button class="btn" type="button" onclick="simulateReturnOffer('${b.id}')">Ofrecer viaje de vuelta (48h)</button>` : ''}
+            ${!b.reviewSent ? `<button class="btn" type="button" onclick="simulateReviewRequest('${b.id}')">Pedir reseña Google Maps</button>` : ''}
+          </div>
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    function detectLanguage(text) {
+      const t = text.toLowerCase();
+      if (/\b(hi|hello|flight|bags|passengers|how much|tomorrow|airport|hotel)\b/.test(t)) return 'EN';
+      if (/\b(olá|ola|quanto|malas|passageiros|porto|amanhã|obrigado|família|aeroporto)\b/.test(t)) return 'PT';
+      return 'ES';
+    }
+
+    function parseAndQuote(text, opts = {}) {
+      const lower = text.toLowerCase();
+      const lang = opts.lang || detectLanguage(text);
+      document.getElementById('chat-lang-badge').textContent = lang;
+
+      const isLong = /(rosario|mar del plata|córdoba|cordoba|mendoza|la plata|pinamar|bariloche|interior|city tour|casamiento|evento|congreso|ida y vuelta)/.test(lower);
+      let pax = 2;
+      const pm = lower.match(/(\d+)\s*(personas|pasajeros|pax|passengers|passageiros|somos)/) || lower.match(/somos\s*(\d+)/);
+      if (pm) pax = parseInt(pm[1], 10);
+      let bags = 2;
+      const bm = lower.match(/(\d+)\s*(valijas|maletas|bags|malas|bultos)/);
+      if (bm) bags = parseInt(bm[1], 10);
+
+      const hasPet = /(perro|gato|mascota|pet|dog|cat|cachorro)/.test(lower);
+      const hasIsofix = /(isofix|sillita|butaca|huevito|bebé|bebe|baby|criança)/.test(lower);
+      const isNight = /(0[0-5]:|2[2-3]:|noche|madrugada|23\s*hs|22\s*hs|5:30|05:30|04:00|night|noite)/.test(lower);
+      const fm = text.match(/\b([A-Z]{2}\d{3,4})\b/);
+      const flight = fm ? fm[1] : null;
+
+      let routeType = 'eze', routeLabel = 'CABA ↔ Ezeiza (EZE)';
+      if (/(aeroparque|\baep\b)/.test(lower)) { routeType = 'aep'; routeLabel = 'CABA ↔ Aeroparque (AEP)'; }
+      else if (/(puerto|buquebus|porto|crucero|colonia)/.test(lower)) { routeType = 'port'; routeLabel = 'CABA ↔ Puerto de Buenos Aires'; }
+
+      let vehicle = 'Sedán Ejecutivo', mult = 1, reason = `${pax} pax y ${bags} valijas`;
+      if (pax >= 8 || bags >= 9) { vehicle = 'Combi Sprinter (hasta 19 pax)'; mult = state.rates.sprinter; }
+      else if (pax >= 5 || bags >= 5) {
+        vehicle = 'Minivan / Van Ejecutiva'; mult = state.rates.minivan;
+        if (pax <= 4 && bags >= 5) reason = `${pax} pax + ${bags} valijas grandes (no entra en sedán)`;
+      }
+
+      state.kpi.quotes += 1; state.kpi.hours += 0.2; updateKPIs();
+
+      if (isLong) {
+        const reqId = 'REQ-' + Math.floor(100 + Math.random() * 900);
+        state.pendingApprovals.unshift({
+          id: reqId, title: `Solicitud especial #${reqId}`, route: text.slice(0, 72),
+          details: `${vehicle} · ${pax} pax · ${bags} valijas${hasPet ? ' · Con mascota' : ''}`,
+          reason: 'Viaje >50 km / tarifa a medida (requiere confirmación y seña)',
+          suggestedArs: pax >= 8 ? 460000 : 280000, status: 'pending'
+        });
+        renderSergioFeed(); switchTab('sergio');
+        addChatMessage('bot', `¡Recibido! Por ser un viaje especial de media/larga distancia (${vehicle} para ${pax} pasajeros), ya le pasé tu ficha completa a coordinación para confirmar disponibilidad y pasarte presupuesto en minutos.\n\n👉 Probá tocar "Aprobar y enviar presupuesto" en el panel "Celular de Sergio" a la derecha.`, 'Derivado a aprobación rápida de Sergio');
+        return;
+      }
+
+      const totalArs = Math.round(state.rates[routeType] * mult + (isNight ? state.rates.night : 0));
+      const extras = [];
+      if (hasPet) extras.push(lang === 'EN' ? 'Pet-friendly included' : lang === 'PT' ? 'Pet-friendly incluído' : 'Mascota permitida sin cargo');
+      if (hasIsofix) extras.push(lang === 'EN' ? 'Isofix ready' : lang === 'PT' ? 'Isofix disponível' : 'Vehículo con anclajes Isofix');
+      if (isNight) extras.push(lang === 'EN' ? 'Night surcharge included' : lang === 'PT' ? 'Adicional noturno incluído' : `Incluye adicional nocturno (${formatARS(state.rates.night)})`);
+      if (flight) extras.push(lang === 'EN' ? `Automatic flight tracking (${flight})` : `Seguimiento automático de vuelo ${flight}`);
+
+      state.lastQuote = { lang, route: routeLabel, vehicle: `${vehicle} (${pax} pax · ${bags} valijas)`, priceArs: totalArs, flight, datetime: isNight ? 'Mañana · 05:30 hs' : 'Mañana · 10:00 hs' };
+
+      const reply = lang === 'EN'
+        ? `Hello! Here is your door-to-door quote for ${routeLabel}:\n\n• Vehicle: ${vehicle} (${reason})\n• Total fare: ${formatARS(totalArs)} (~${formatUSD(totalArs)})\n• No prepayment required for CABA transfers.\n${extras.length ? '• Included: ' + extras.join(' · ') + '\n' : ''}\nWould you like me to confirm your booking now?`
+        : lang === 'PT'
+        ? `Olá! Aqui está o orçamento porta a porta para ${routeLabel}:\n\n• Veículo: ${vehicle} (${reason})\n• Valor total: ${formatARS(totalArs)} (~${formatUSD(totalArs)})\n• Sem pagamento antecipado para CABA.\n${extras.length ? '• Incluído: ' + extras.join(' · ') + '\n' : ''}\nDeseja confirmar a reserva agora?`
+        : `¡Hola! Te paso la cotización exacta puerta a puerta para ${routeLabel}:\n\n• Vehículo asignado: ${vehicle} (${reason})\n• Tarifa vigente: ${formatARS(totalArs)} (~${formatUSD(totalArs)})\n• Sin seña previa en traslados urbanos · Cancelación sin cargo.\n${extras.length ? '• Detalles: ' + extras.join(' · ') + '\n' : ''}\n¿Querés que te deje la reserva confirmada ahora?`;
+
+      addChatMessage('bot', reply, 'Cotizado automático en 0,8s · Planilla en vivo');
+      setQuickActions([{ label: lang === 'EN' ? 'Confirm booking' : lang === 'PT' ? 'Confirmar reserva' : 'Confirmar reserva ahora', onClick: confirmCurrentQuote }]);
+    }
+
+    function confirmCurrentQuote() {
+      if (!state.lastQuote) return;
+      const q = state.lastQuote;
+      addChatMessage('client', q.lang === 'EN' ? 'Yes, please confirm! Mark Evans.' : q.lang === 'PT' ? 'Sim, pode confirmar! Lucas Silva.' : '¡Sí, confirmame! Soy Martín Gómez.');
+      const newId = 'MT-' + (1043 + state.bookings.length);
+      const client = q.lang === 'EN' ? 'Mark Evans' : q.lang === 'PT' ? 'Lucas Silva' : 'Martín Gómez';
+      state.bookings.unshift({ id: newId, client, lang: q.lang, route: q.route, datetime: q.datetime, vehicle: q.vehicle, flight: q.flight || (q.route.includes('Ezeiza') ? 'AR1305' : null), flightStatus: 'En horario', delayed: false, priceArs: q.priceArs, returnSent: false, reviewSent: false });
+      state.kpi.confirmed += 1; state.kpi.revenueArs += q.priceArs; updateKPIs(); renderBookings();
+      state.sergioAlerts.unshift({ title: `Nueva reserva confirmada (${newId})`, tag: 'Agenda actualizada', level: 'success', body: `${client} · ${q.route} · ${q.vehicle} · ${formatARS(q.priceArs)}. Agendada automáticamente.`, time: nowTime() });
+      renderSergioFeed();
+      addChatMessage('bot', q.lang === 'EN' ? `Confirmed! Booking #${newId} locked in for ${q.datetime}.` : `¡Listo, reserva #${newId} confirmada para ${q.datetime}! Te enviaremos confirmación automática 24 hs y 3 hs antes.`, 'Reserva registrada en agenda');
+      state.lastQuote = null;
+    }
+
+    function approveRequest(reqId) {
+      const item = state.pendingApprovals.find(p => p.id === reqId);
+      if (!item || item.status !== 'pending') return;
+      const finalVal = parseInt(document.getElementById('approval-price-' + reqId).value, 10) || item.suggestedArs;
+      item.status = 'approved'; item.finalArs = finalVal;
+      state.kpi.revenueArs += finalVal; updateKPIs(); renderSergioFeed();
+      addChatMessage('bot', `¡Gracias por esperar! Coordinación confirmó disponibilidad:\n\n• Servicio: ${item.details}\n• Presupuesto final: ${formatARS(finalVal)} (~${formatUSD(finalVal)})\n• Al superar los 50 km desde CABA, se reserva con una seña del 30%.\n\n¿Te paso los datos para bloquear la fecha?`, 'Aprobado por Sergio en 1 clic');
+    }
+
+    function simulateFlightDelay(id) {
+      const b = state.bookings.find(x => x.id === id);
+      if (!b) return;
+      b.delayed = true; b.flightStatus = 'Demorado +1h 15m';
+      state.kpi.savedEvents += 1; state.kpi.hours += 1.25; updateKPIs(); renderBookings();
+      state.sergioAlerts.unshift({ title: `ALERTA VUELO ${b.flight} (+1h 15m)`, tag: 'Radar automático', level: 'warning', body: `El vuelo de ${b.client} se atrasó. Se reprogramó la salida del chofer a Ezeiza (0 horas muertas) y se avisó al pasajero.`, time: nowTime() });
+      renderSergioFeed();
+      addChatMessage('bot', b.lang === 'EN' ? `Flight update (${b.flight}): We detected a 1h 15m delay. We already adjusted your driver's arrival time at Ezeiza at no extra cost!` : `Aviso de vuelo (${b.flight}): Detectamos una demora de 1h 15m. Ya reprogramamos a tu chofer sin costo adicional.`, 'Radar de vuelos · Alerta enviada');
+    }
+
+    function simulateReminder(id) {
+      const b = state.bookings.find(x => x.id === id);
+      if (!b) return;
+      addChatMessage('bot', `Hola ${b.client}, confirmamos tu traslado de Monit Tour en 3 horas (${b.route} · ${b.vehicle}). Respondé 1 para confirmar o 2 si necesitás cambiar el horario.`, 'Recordatorio anti no-show');
+      setQuickActions([
+        { label: '1 — Confirmo el viaje', onClick: () => { addChatMessage('client', '1'); addChatMessage('bot', '¡Perfecto! Tu chofer ya tiene todo listo. (Esto abre ventana gratuita de 24 hs en WhatsApp).', 'Confirmado'); } },
+        { label: 'No responde (alerta a Sergio)', onClick: () => { state.sergioAlerts.unshift({ title: `Posible no-show evitado (${b.id})`, tag: 'Sin respuesta 3h antes', level: 'error', body: `${b.client} no respondió el recordatorio previo. Llamar antes de despachar.`, time: nowTime() }); state.kpi.savedEvents += 1; updateKPIs(); renderSergioFeed(); switchTab('sergio'); } }
+      ]);
+    }
+
+    function simulateReturnOffer(id) {
+      const b = state.bookings.find(x => x.id === id);
+      if (!b) return;
+      b.returnSent = true; renderBookings();
+      addChatMessage('bot', `Hola ${b.client}, en 48 hs te toca volver: ¿querés que ya te dejemos agendado el traslado de regreso puerta a puerta? Respondé SÍ y lo reservamos.`, 'Seguimiento de vuelta (48 hs antes)');
+      setQuickActions([{ label: 'SÍ, agendame la vuelta', onClick: () => { addChatMessage('client', '¡SÍ! Qué bien que me avisaron.'); state.kpi.confirmed += 1; state.kpi.revenueArs += b.priceArs; updateKPIs(); addChatMessage('bot', `¡Genial! Viaje de vuelta reservado por ${formatARS(b.priceArs)}.`, 'Viaje de vuelta recuperado'); } }]);
+    }
+
+    function simulateReviewRequest(id) {
+      const b = state.bookings.find(x => x.id === id);
+      if (!b) return;
+      b.reviewSent = true; renderBookings();
+      addChatMessage('bot', `Hola ${b.client}, ¿del 1 al 5 cómo calificarías tu viaje con Monit Tour?`, 'Post-viaje (ventana gratuita 24h)');
+      setQuickActions([
+        { label: '⭐⭐⭐⭐⭐ (5 — Excelente)', onClick: () => { addChatMessage('client', '5! Impecable.'); state.kpi.reviews += 1; updateKPIs(); addChatMessage('bot', '¡Muchas gracias! Dejanos tu reseña en Google Maps: maps.google.com/monit-tour', 'Filtro → Google Maps'); } },
+        { label: '⭐⭐ (2 — Problema)', onClick: () => { addChatMessage('client', '2, el aire enfriaba poco.'); addChatMessage('bot', 'Te pedimos disculpas, ya le avisé en privado a Sergio para contactarte hoy mismo.', 'Filtro → Privado a Sergio'); state.sergioAlerts.unshift({ title: `Alerta calidad — ${b.client} calificó 2/5`, tag: 'Reseña negativa frenada', level: 'error', body: 'No se envió link a Google Maps. Contactar en privado.', time: nowTime() }); renderSergioFeed(); switchTab('sergio'); } }
+      ]);
+    }
+
+    function runScenario(type) {
+      setQuickActions([]);
+      if (type === 'audio_eze') {
+        const msg = 'Hola! Somos 4 personas con 6 valijas grandes y un perro chico desde Villa Crespo a Ezeiza mañana a las 05:30 hs, ¿cuánto nos sale?';
+        addChatMessage('client', msg, '🎤 Audio de 18s transcrito automáticamente');
+        setTimeout(() => parseAndQuote(msg, { lang: 'ES' }), 300);
+      } else if (type === 'tourist_en') {
+        const msg = 'Hi! 2 passengers and 3 large bags from Ezeiza airport to Palermo tomorrow, flight AA907. How much?';
+        addChatMessage('client', msg);
+        setTimeout(() => parseAndQuote(msg, { lang: 'EN' }), 300);
+      } else if (type === 'long_distance') {
+        const msg = 'Hola, necesitamos una combi para 14 personas desde Belgrano a Rosario ida y vuelta este sábado, ¿me pasan presupuesto?';
+        addChatMessage('client', msg);
+        setTimeout(() => parseAndQuote(msg, { lang: 'ES' }), 300);
+      } else if (type === 'tourist_pt') {
+        const msg = 'Olá! Somos 4 passageiros com 3 malas e precisamos de Isofix para bebê, de Recoleta ao Porto Buquebus amanhã. Quanto custa?';
+        addChatMessage('client', msg);
+        setTimeout(() => parseAndQuote(msg, { lang: 'PT' }), 300);
+      }
+    }
+
+    function savePrices() {
+      state.rates.eze = parseFloat(document.getElementById('rate-eze').value) || 58000;
+      state.rates.aep = parseFloat(document.getElementById('rate-aep').value) || 28000;
+      state.rates.port = parseFloat(document.getElementById('rate-port').value) || 25000;
+      state.rates.night = parseFloat(document.getElementById('rate-night').value) || 9000;
+      state.rates.minivan = parseFloat(document.getElementById('mult-minivan').value) || 1.45;
+      state.rates.sprinter = parseFloat(document.getElementById('mult-sprinter').value) || 2.30;
+      state.rates.stop = parseFloat(document.getElementById('rate-stop').value) || 6500;
+      state.rates.fx = parseFloat(document.getElementById('rate-fx').value) || 1250;
+      const t = document.getElementById('price-saved-toast');
+      t.style.display = 'inline-flex';
+      setTimeout(() => t.style.display = 'none', 2500);
+    }
+
+    document.getElementById('chat-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const inp = document.getElementById('chat-input');
+      const val = inp.value.trim();
+      if (!val) return;
+      inp.value = '';
+      setQuickActions([]);
+      addChatMessage('client', val);
+      setTimeout(() => parseAndQuote(val), 250);
+    });
+
+    function initDemo() {
+      document.getElementById('chat-messages').innerHTML = '';
+      setQuickActions([]);
+      state.pendingApprovals = [];
+      state.sergioAlerts = [];
+      state.lastQuote = null;
+      addChatMessage('bot', '¡Hola! Soy el asistente 24/7 de Monit Tour. Elegí uno de los 4 escenarios de arriba o escribime cualquier consulta libre (ej.: "somos 5 con 6 valijas a Ezeiza a las 23 hs").', 'Demo interactiva lista');
+      renderSergioFeed();
+      renderBookings();
+      updateKPIs();
+    }
+
+    document.getElementById('btn-reset').addEventListener('click', initDemo);
+    initDemo();
+  </script>
+</body>
+</html>
