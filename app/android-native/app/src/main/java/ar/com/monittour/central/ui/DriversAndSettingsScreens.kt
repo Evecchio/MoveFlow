@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ar.com.monittour.central.*
+import kotlinx.coroutines.launch
 
 @Composable
 fun DriversScreen(
@@ -183,6 +184,7 @@ fun SettingsScreen(
     onPickLogo: () -> Unit,
     onCreateBrandedShortcut: () -> Unit,
     onSaveIntegration: (provider: String, enabled: Boolean, config: Map<String, String>) -> Unit,
+    onFetchGeminiModels: suspend (apiKey: String) -> List<GeminiModelOption>,
     onTestIntegration: (provider: String) -> Unit,
     onDeleteIntegration: (provider: String) -> Unit,
     onExportData: () -> Unit,
@@ -512,6 +514,7 @@ fun SettingsScreen(
     editProvider?.let { item ->
         IntegrationEditorDialog(
             item = item,
+            onFetchGeminiModels = onFetchGeminiModels,
             onDismiss = { editProvider = null },
             onSave = { enabled, cfg ->
                 editProvider = null
@@ -559,12 +562,15 @@ fun SettingsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IntegrationEditorDialog(
     item: IntegrationItem,
+    onFetchGeminiModels: suspend (String) -> List<GeminiModelOption>,
     onDismiss: () -> Unit,
     onSave: (Boolean, Map<String, String>) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf(item.enabled || true) }
     var f1 by remember {
         mutableStateOf(
@@ -581,12 +587,32 @@ private fun IntegrationEditorDialog(
     var f2 by remember {
         mutableStateOf(
             when (item.provider) {
-                "gemini" -> item.config["model"] ?: "gemini-2.5-flash"
+                "gemini" -> item.config["model"]?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite"
                 "whatsapp" -> item.config["access_token"] ?: ""
                 "telegram" -> item.config["owner_chat_id"] ?: ""
                 else -> ""
             }
         )
+    }
+    var geminiModels by remember { mutableStateOf<List<GeminiModelOption>>(emptyList()) }
+    var loadingModels by remember { mutableStateOf(false) }
+    var modelsError by remember { mutableStateOf<String?>(null) }
+    var dropdownExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(item.provider) {
+        if (item.provider == "gemini" && (item.configured || f1.isNotBlank())) {
+            loadingModels = true
+            modelsError = null
+            runCatching { onFetchGeminiModels(f1) }
+                .onSuccess { list ->
+                    geminiModels = list
+                    if (list.isNotEmpty() && list.none { it.id == f2 }) {
+                        f2 = list.first().id
+                    }
+                }
+                .onFailure { modelsError = it.message }
+            loadingModels = false
+        }
     }
 
     AlertDialog(
@@ -596,8 +622,88 @@ private fun IntegrationEditorDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (item.provider) {
                     "gemini" -> {
-                        OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Gemini API Key") }, singleLine = true)
-                        OutlinedTextField(value = f2, onValueChange = { f2 = it }, label = { Text("Modelo (ej. gemini-2.5-flash)") }, singleLine = true)
+                        OutlinedTextField(
+                            value = f1,
+                            onValueChange = { f1 = it },
+                            label = { Text("Gemini API Key") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            enabled = !loadingModels && (f1.isNotBlank() || item.configured),
+                            onClick = {
+                                scope.launch {
+                                    loadingModels = true
+                                    modelsError = null
+                                    runCatching { onFetchGeminiModels(f1) }
+                                        .onSuccess { list ->
+                                            geminiModels = list
+                                            if (list.isNotEmpty() && list.none { it.id == f2 }) {
+                                                f2 = list.first().id
+                                            }
+                                        }
+                                        .onFailure { modelsError = it.message ?: "Error al consultar modelos" }
+                                    loadingModels = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            if (loadingModels) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Consultando modelos…", fontSize = 12.sp)
+                            } else {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Cargar modelos disponibles", fontSize = 12.sp)
+                            }
+                        }
+                        if (!modelsError.isNullOrBlank()) {
+                            Text(modelsError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        }
+                        ExposedDropdownMenuBox(
+                            expanded = dropdownExpanded,
+                            onExpandedChange = { dropdownExpanded = !dropdownExpanded }
+                        ) {
+                            val selectedLabel = geminiModels.firstOrNull { it.id == f2 }?.displayName ?: f2
+                            OutlinedTextField(
+                                value = selectedLabel,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Modelo disponible") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, true)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = dropdownExpanded,
+                                onDismissRequest = { dropdownExpanded = false }
+                            ) {
+                                val options = geminiModels.ifEmpty {
+                                    listOf(
+                                        GeminiModelOption("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+                                        GeminiModelOption("gemini-2.5-flash", "Gemini 2.5 Flash"),
+                                        GeminiModelOption("gemini-2.5-pro", "Gemini 2.5 Pro")
+                                    )
+                                }
+                                options.forEach { opt ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(opt.displayName, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                                Text(opt.id, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                                            }
+                                        },
+                                        onClick = {
+                                            f2 = opt.id
+                                            dropdownExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                     "whatsapp" -> {
                         OutlinedTextField(value = f1, onValueChange = { f1 = it }, label = { Text("Meta Phone Number ID (opcional)") }, singleLine = true)
@@ -619,7 +725,7 @@ private fun IntegrationEditorDialog(
         confirmButton = {
             Button(onClick = {
                 val cfg = when (item.provider) {
-                    "gemini" -> mapOf("api_key" to f1.trim(), "model" to f2.trim().ifBlank { "gemini-2.5-flash" })
+                    "gemini" -> mapOf("api_key" to f1.trim(), "model" to f2.trim().ifBlank { "gemini-3.5-flash-lite" })
                     "whatsapp" -> mapOf("mode" to if (f1.isNotBlank() && f2.isNotBlank()) "meta_cloud" else "qr", "phone_number_id" to f1.trim(), "access_token" to f2.trim())
                     "telegram" -> mapOf("bot_token" to f1.trim(), "owner_chat_id" to f2.trim())
                     "flights" -> mapOf("api_key" to f1.trim())

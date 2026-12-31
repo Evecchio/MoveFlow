@@ -64,7 +64,7 @@ class Settings:
 
     # IA (Gemini)
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     AI_AUTO_REPLY_ENABLED: bool = _bool("AI_AUTO_REPLY_ENABLED", True)
 
     # Telegram Bot API (Long Polling por defecto en local)

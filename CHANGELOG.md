@@ -4,6 +4,15 @@ Todos los cambios relevantes del proyecto (comercial, arquitectura y aplicación
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y sirve tanto para el historial en Git como para los snapshots hacia NotebookLM.
 
 ## [Unreleased]
+## [2.1.1] - 2026-12-31
+### Agregado y Corregido
+- **Selector desplegable de modelos Gemini reales (`moveflow_router.py`, `DriversAndSettingsScreens.kt`, `MonitApi.kt`, `Models.kt`):**
+  - Nuevo endpoint `POST /api/admin/integrations/gemini/models` que consulta en vivo la API de Google Gemini (`v1/models` y `v1beta/models`) usando la clave BYOK de la empresa y devuelve únicamente los modelos disponibles con soporte `generateContent`.
+  - Nuevo menú desplegable nativo (`ExposedDropdownMenuBox`) en **Ajustes → Servicios → IA Gemini → Configurar** con carga automática y botón *"Cargar modelos disponibles"*.
+  - Actualizado el modelo por defecto de `gemini-2.5-flash` (deprecado para claves nuevas) a `gemini-3.5-flash-lite` en `app/backend/config.py`.
+- **Corrección de superposición del teclado en Android 15 (`MainActivity.kt`):**
+  - Aplicado `.consumeWindowInsets(padding).imePadding()` al contenido del `Scaffold` y ocultamiento dinámico de la `NavigationBar` mientras el teclado virtual está abierto (`WindowInsets.ime`), dejando el campo de texto completamente visible en **Asistente** y **CRM → Chats**.
+
 ## [2.1.0] - 2026-12-31
 ### Agregado
 - **Asistente Agéntico Total (`AgentScreen.kt`, `agent_copilot.py`, `agent_router.py`):**

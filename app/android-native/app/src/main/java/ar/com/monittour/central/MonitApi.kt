@@ -139,6 +139,12 @@ class MonitApi(private val baseUrlProvider: () -> String = { BuildConfig.API_BAS
         return res.optBoolean("ok", false) to res.optString("detail", "")
     }
 
+    suspend fun fetchGeminiModels(token: String, apiKey: String = ""): List<GeminiModelOption> {
+        val payload = JSONObject().put("api_key", apiKey.trim())
+        val res = requestJson("POST", "/api/admin/integrations/gemini/models", token = token, body = payload)
+        return JsonParsers.mapArray(res.optJSONArray("models"), JsonParsers::parseGeminiModel)
+    }
+
     suspend fun deleteIntegration(token: String, provider: String) {
         requestJson("DELETE", "/api/admin/integrations/$provider", token = token)
     }

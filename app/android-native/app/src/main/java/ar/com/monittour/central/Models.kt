@@ -187,6 +187,11 @@ data class WaStatusInfo(
     val qrDataUrl: String?
 )
 
+data class GeminiModelOption(
+    val id: String,
+    val displayName: String
+)
+
 data class AgentThreadItem(
     val id: Int,
     val title: String,
@@ -457,6 +462,11 @@ object JsonParsers {
         status = obj.optString("status", "disconnected"),
         phone = obj.strOrNull("phone"),
         qrDataUrl = obj.strOrNull("qr_data_url")
+    )
+
+    fun parseGeminiModel(obj: JSONObject): GeminiModelOption = GeminiModelOption(
+        id = obj.optString("id", ""),
+        displayName = obj.optString("display_name", obj.optString("id", ""))
     )
 
     fun parseAgentThread(obj: JSONObject): AgentThreadItem = AgentThreadItem(

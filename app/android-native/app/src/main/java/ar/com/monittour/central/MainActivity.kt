@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -469,6 +470,8 @@ private fun MainShell(
         )
     }
 
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -514,16 +517,24 @@ private fun MainShell(
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("Acción", maxLines = 1, fontSize = 11.sp) })
-                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = { Icon(Icons.Default.People, null) }, label = { Text("CRM", maxLines = 1, fontSize = 11.sp) })
-                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = { Icon(Icons.Default.AutoAwesome, null) }, label = { Text("Asistente", maxLines = 1, fontSize = 11.sp) })
-                NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 }, icon = { Icon(Icons.Default.DirectionsCar, null) }, label = { Text("Choferes", maxLines = 1, fontSize = 11.sp) })
-                NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Ajustes", maxLines = 1, fontSize = 11.sp) })
+            if (!imeVisible) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("Acción", maxLines = 1, fontSize = 11.sp) })
+                    NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = { Icon(Icons.Default.People, null) }, label = { Text("CRM", maxLines = 1, fontSize = 11.sp) })
+                    NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = { Icon(Icons.Default.AutoAwesome, null) }, label = { Text("Asistente", maxLines = 1, fontSize = 11.sp) })
+                    NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 }, icon = { Icon(Icons.Default.DirectionsCar, null) }, label = { Text("Choferes", maxLines = 1, fontSize = 11.sp) })
+                    NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Ajustes", maxLines = 1, fontSize = 11.sp) })
+                }
             }
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
+                .fillMaxSize()
+        ) {
             val ver = appVersion
             if (ver != null && ver.available && ver.versionCode > BuildConfig.VERSION_CODE) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
@@ -862,6 +873,7 @@ private fun MainShell(
                                 .onFailure { snackbar.showSnackbar(it.message ?: "Error al guardar") }
                         }
                     },
+                    onFetchGeminiModels = { apiKey -> api.fetchGeminiModels(token, apiKey) },
                     onTestIntegration = { provider ->
                         scope.launch {
                             runCatching { api.testIntegration(token, provider) }

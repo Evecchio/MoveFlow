@@ -70,6 +70,10 @@ class IntegrationUpdate(BaseModel):
     config: dict[str, Any]
 
 
+class GeminiModelsRequest(BaseModel):
+    api_key: str = ""
+
+
 class PurgeRequest(BaseModel):
     scope: str  # older_than_days | all_activity
     days: int = 30
@@ -326,6 +330,66 @@ def build_moveflow_router(create_access_token, require_admin):
             settings.GEMINI_API_KEY = ""
             _persist_env_var("GEMINI_API_KEY", "")
         return {"ok": True, "provider": p}
+
+    @router.post("/api/admin/integrations/gemini/models")
+    async def list_gemini_models(
+        payload: GeminiModelsRequest,
+        db: Session = Depends(get_db),
+        user: User = Depends(require_admin),
+    ):
+        key = (payload.api_key or "").strip()
+        if not key or key.startswith("••••"):
+            row = (
+                db.query(TenantIntegration)
+                .filter(TenantIntegration.tenant_id == user.tenant_id, TenantIntegration.provider == "gemini")
+                .first()
+            )
+            cfg = decrypt_dict(row.config_encrypted) if row else {}
+            key = str(cfg.get("api_key", "")).strip() or (settings.GEMINI_API_KEY if user.tenant_id == 1 else "")
+        if not key:
+            raise HTTPException(status_code=400, detail="Ingresá una Gemini API Key para consultar sus modelos.")
+
+        seen: dict[str, str] = {}
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            for ver in ("v1", "v1beta"):
+                try:
+                    r = await client.get(f"https://generativelanguage.googleapis.com/{ver}/models", params={"key": key})
+                    if r.status_code != 200:
+                        continue
+                    for m in r.json().get("models", []):
+                        methods = m.get("supportedGenerationMethods") or []
+                        if "generateContent" not in methods:
+                            continue
+                        mid = str(m.get("name", "")).removeprefix("models/").strip()
+                        low = mid.lower()
+                        if not low.startswith("gemini"):
+                            continue
+                        if any(bad in low for bad in ("tts", "image", "embedding", "vision", "customtools", "robotics", "computer-use")):
+                            continue
+                        if mid not in seen:
+                            seen[mid] = str(m.get("displayName") or mid)
+                except Exception:
+                    continue
+
+        if not seen:
+            raise HTTPException(status_code=400, detail="No se pudieron obtener modelos para esa API Key. Verificá que sea válida.")
+
+        def _rank(item: tuple[str, str]) -> tuple[int, str]:
+            mid = item[0].lower()
+            if mid == "gemini-3.5-flash-lite":
+                return (0, mid)
+            if mid.startswith("gemini-3.5"):
+                return (1, mid)
+            if mid.startswith("gemini-3"):
+                return (2, mid)
+            if mid == "gemini-2.5-flash":
+                return (3, mid)
+            if mid.startswith("gemini-2.5"):
+                return (4, mid)
+            return (5, mid)
+
+        ordered = sorted(seen.items(), key=_rank)
+        return {"models": [{"id": mid, "display_name": dname} for mid, dname in ordered[:20]]}
 
     @router.post("/api/admin/integrations/test/{provider}")
     async def test_integration(provider: str, db: Session = Depends(get_db), user: User = Depends(require_admin)):
