@@ -49,3 +49,4 @@ app/android-native/local.properties
 app/data/android/
 app/backups/*.jks
 app/backups/*.signing.env
+app/backups/*.txt
