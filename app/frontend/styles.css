@@ -76,7 +76,10 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   line-height: 1.45;
   font-size: 0.9375rem;
-  overscroll-behavior-y: contain;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  -webkit-text-size-adjust: 100%;
+  -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
 

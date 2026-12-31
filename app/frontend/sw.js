@@ -1,7 +1,7 @@
-/* Monit Tour — Service Worker (PWA v11 + Web Push + fallback offline para la app Android) */
-const CACHE_NAME = "monit-tour-pwa-v11";
+/* Monit Tour — Service Worker (PWA v12 + Web Push + fallback offline para la app Android) */
+const CACHE_NAME = "monit-tour-pwa-v12";
 const OFFLINE_URL = "/offline.html";
-const PRECACHE = ["/", "/styles.css?v=8", "/app.js?v=17", "/manifest.webmanifest", OFFLINE_URL, "/icons/icon-192.png"];
+const PRECACHE = ["/", "/styles.css?v=9", "/app.js?v=17", "/manifest.webmanifest", OFFLINE_URL, "/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
