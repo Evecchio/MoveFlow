@@ -194,3 +194,62 @@ class PushSubscription(Base):
     auth = Column(String(255), nullable=False)
     user_agent = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class TenantBotConfig(Base):
+    __tablename__ = "tenant_bot_configs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    style_instructions = Column(Text, nullable=False, default="")
+    concise_after_greeting = Column(Boolean, nullable=False, default=True)
+    version = Column(Integer, nullable=False, default=1)
+    previous_instructions = Column(Text, nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class AgentThread(Base):
+    __tablename__ = "agent_threads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(160), nullable=False, default="Nueva charla")
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    messages = relationship("AgentMessage", back_populates="thread", cascade="all, delete-orphan")
+
+
+class AgentMessage(Base):
+    __tablename__ = "agent_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    thread_id = Column(Integer, ForeignKey("agent_threads.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String(24), nullable=False)  # user | assistant
+    content = Column(Text, nullable=False)
+    tool_calls_json = Column(Text, nullable=True)
+    pending_action_id = Column(Integer, ForeignKey("agent_pending_actions.id", ondelete="SET NULL"), nullable=True)
+    ui_action_json = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    thread = relationship("AgentThread", back_populates="messages")
+
+
+class AgentPendingAction(Base):
+    __tablename__ = "agent_pending_actions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    thread_id = Column(Integer, ForeignKey("agent_threads.id", ondelete="CASCADE"), nullable=False, index=True)
+    tool_name = Column(String(80), nullable=False)
+    risk_level = Column(String(20), nullable=False, default="write")  # write | high
+    args_json = Column(Text, nullable=False, default="{}")
+    summary = Column(Text, nullable=False)
+    preview_json = Column(Text, nullable=True)
+    status = Column(String(24), nullable=False, default="pending", index=True)  # pending | confirmed | cancelled | expired
+    result_json = Column(Text, nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

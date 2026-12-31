@@ -36,6 +36,7 @@ from backend.database import SessionLocal, get_db
 from backend.models import AppSetting, Booking, Customer, Driver, Message, PricingRule, PushSubscription, Tenant, User
 from backend.seed import hash_password, init_db_and_seed, verify_password
 from backend.services.moveflow_router import build_moveflow_router, serialize_tenant
+from backend.services.agent_router import build_agent_router
 from backend.services.ai_orchestrator import LAST_AI_DIAGNOSTIC, process_customer_turn, test_llm_connection
 from backend.services.driver_recommender import recommend_driver
 from backend.services.pricing_engine import format_ars
@@ -2373,6 +2374,7 @@ app.mount("/uploads", StaticFiles(directory=str(settings.UPLOADS_DIR)), name="up
 # MoveFlow Router (Multi-Tenant, Branding, BYOK, Borrado Libre y Superadmin)
 # ---------------------------------------------------------------------------
 app.include_router(build_moveflow_router(create_access_token, require_admin))
+app.include_router(build_agent_router(require_admin, broadcast_admin_fn=ws_manager.broadcast_admin))
 
 
 # ---------------------------------------------------------------------------

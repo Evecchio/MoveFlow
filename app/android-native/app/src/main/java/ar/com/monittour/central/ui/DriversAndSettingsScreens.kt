@@ -171,6 +171,8 @@ fun SettingsScreen(
     integrations: List<IntegrationItem>,
     darkMode: Boolean,
     bgNotifyEnabled: Boolean,
+    biometricAppLock: Boolean,
+    biometricConfirmActions: Boolean,
     appVersion: AppVersionInfo?,
     updatingApk: Boolean,
     onOpenServerSetup: () -> Unit,
@@ -189,6 +191,8 @@ fun SettingsScreen(
     onDeleteTenant: (confirmName: String) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleBgNotify: (Boolean) -> Unit,
+    onToggleBiometricAppLock: (Boolean) -> Unit,
+    onToggleBiometricConfirmActions: (Boolean) -> Unit,
     onToggleCentral: (Boolean) -> Unit,
     onTogglePreapproval: (Boolean) -> Unit,
     onInstallUpdate: () -> Unit,
@@ -283,6 +287,25 @@ fun SettingsScreen(
                         SettingSwitchRow("Doble Control (preaprobación)", "Pide tu OK antes de enviar presupuestos", settings?.requirePreapprovalAll ?: true, onTogglePreapproval)
                         SettingSwitchRow("Notificaciones 24/7 sin Google Play", "Alertas en vivo desde el servidor", bgNotifyEnabled, onToggleBgNotify)
                         SettingSwitchRow("Modo oscuro", "Tema nocturno nativo", darkMode, onToggleDarkMode)
+                    }
+
+                    MoveFlowCard {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text("Seguridad (Huella o PIN)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                        SettingSwitchRow(
+                            "Bloquear app al abrir",
+                            "Pide huella, rostro o PIN del teléfono para ingresar",
+                            biometricAppLock,
+                            onToggleBiometricAppLock
+                        )
+                        SettingSwitchRow(
+                            "Confirmar acciones del Asistente",
+                            "Pide huella o PIN antes de ejecutar cambios desde el chat agéntico",
+                            biometricConfirmActions,
+                            onToggleBiometricConfirmActions
+                        )
                     }
 
                     MoveFlowCard {

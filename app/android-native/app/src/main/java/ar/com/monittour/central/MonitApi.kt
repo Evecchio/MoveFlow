@@ -359,6 +359,50 @@ class MonitApi(private val baseUrlProvider: () -> String = { BuildConfig.API_BAS
         requestJson("DELETE", "/api/admin/pricing/$ruleId", token = token)
     }
 
+    // ------------------------------------------------------------------
+    // Asistente Agéntico MoveFlow
+    // ------------------------------------------------------------------
+    suspend fun getAgentThreads(token: String): AgentThreadsResponse {
+        val res = requestJson("GET", "/api/admin/agent/threads", token = token)
+        return AgentThreadsResponse(
+            geminiConfigured = res.optBoolean("gemini_configured", false),
+            geminiModel = res.optString("gemini_model", "gemini-2.5-flash"),
+            threads = JsonParsers.mapArray(res.optJSONArray("threads"), JsonParsers::parseAgentThread)
+        )
+    }
+
+    suspend fun createAgentThread(token: String, title: String = "Nueva charla"): AgentThreadItem {
+        val payload = JSONObject().put("title", title)
+        val res = requestJson("POST", "/api/admin/agent/threads", token = token, body = payload)
+        return JsonParsers.parseAgentThread(res)
+    }
+
+    suspend fun deleteAgentThread(token: String, threadId: Int) {
+        requestJson("DELETE", "/api/admin/agent/threads/$threadId", token = token)
+    }
+
+    suspend fun getAgentMessages(token: String, threadId: Int): List<AgentMessageItem> {
+        val res = requestJson("GET", "/api/admin/agent/threads/$threadId/messages", token = token)
+        return JsonParsers.mapArray(res.optJSONArray("messages"), JsonParsers::parseAgentMessage)
+    }
+
+    suspend fun sendAgentMessage(token: String, threadId: Int, message: String): Pair<AgentThreadItem, AgentMessageItem> {
+        val payload = JSONObject().put("message", message)
+        val res = requestJson("POST", "/api/admin/agent/threads/$threadId/chat", token = token, body = payload)
+        val thread = JsonParsers.parseAgentThread(res.getJSONObject("thread"))
+        val msg = JsonParsers.parseAgentMessage(res.getJSONObject("message"))
+        return thread to msg
+    }
+
+    suspend fun confirmAgentAction(token: String, actionId: Int): Pair<Boolean, String> {
+        val res = requestJson("POST", "/api/admin/agent/actions/$actionId/confirm", token = token)
+        return res.optBoolean("ok", false) to res.optString("detail", "")
+    }
+
+    suspend fun cancelAgentAction(token: String, actionId: Int) {
+        requestJson("POST", "/api/admin/agent/actions/$actionId/cancel", token = token)
+    }
+
     suspend fun probeServer(url: String): Pair<Long, HealthInfo> = withContext(Dispatchers.IO) {
         val clean = url.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }
         val t0 = System.currentTimeMillis()

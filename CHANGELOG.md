@@ -4,6 +4,18 @@ Todos los cambios relevantes del proyecto (comercial, arquitectura y aplicación
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y sirve tanto para el historial en Git como para los snapshots hacia NotebookLM.
 
 ## [Unreleased]
+## [2.1.0] - 2026-12-31
+### Agregado
+- **Asistente Agéntico Total (`AgentScreen.kt`, `agent_copilot.py`, `agent_router.py`):**
+  - Nueva 5.ª pestaña **Asistente** en la app Android nativa con historial de conversaciones por empresa/usuario, chips de sugerencias rápidas, dictado por voz nativo (`RecognizerIntent`) y badges de herramientas consultadas.
+  - Más de 25 herramientas (Gemini Function Calling BYOK) cubriendo **Reservas**, **CRM y WhatsApp**, **Choferes**, **Tarifario puntual y ajuste porcentual masivo**, **Ajustes/Marca** y **Salud del VPS/WhatsApp** (con acceso directo nativo seguro a `ServerSetupScreen`, `WhatsappQrDialog` y `PricingManagerScreen` sin exponer claves SSH al LLM).
+  - **Confirmación Humana con Preview (`AgentPendingAction`):** tarjetas interactivas con tabla Antes → Después o simulación antes de ejecutar cualquier cambio o envío externo.
+- **Entrenamiento y Simulación del Estilo del Bot de Clientes (`TenantBotConfig`, `ai_orchestrator.py`):**
+  - Reglas de estilo configurables por empresa con detección automática de primer saludo vs. respuestas de seguimiento concisas (`is_first_bot_reply`), simulación en vivo Turno 1 / Turno 2 y rollback a versión anterior desde el Asistente.
+- **Seguridad Biométrica / PIN Opcional (`BiometricHelper.kt`, `MainActivity.kt`):**
+  - Protección opcional con huella, rostro o PIN del teléfono (`androidx.biometric`) configurable desde *Ajustes → General* para **bloquear la app al abrir** y/o **confirmar acciones del Asistente**.
+- **Pruebas E2E (`app/test_agent_e2e.py`):** cobertura de aislamiento multi-tenant del Asistente, simulación y versionado de estilo del bot, ajuste masivo de tarifas con confirmación y cancelación segura.
+
 ## [2.0.0] - 2026-12-31
 ### Agregado
 - **Lanzamiento a Producción — MoveFlow v2.0.0:**

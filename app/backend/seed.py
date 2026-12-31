@@ -8,7 +8,17 @@ from sqlalchemy.orm import Session
 
 from backend.config import normalize_phone, settings
 from backend.database import Base, SessionLocal, engine
-from backend.models import AppSetting, Driver, PricingRule, Tenant, User
+from backend.models import (
+    AgentMessage,
+    AgentPendingAction,
+    AgentThread,
+    AppSetting,
+    Driver,
+    PricingRule,
+    Tenant,
+    TenantBotConfig,
+    User,
+)
 
 
 def _ensure_columns() -> None:

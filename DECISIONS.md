@@ -61,3 +61,16 @@ Este documento registra el **por qué** detrás de las decisiones clave del proy
   - Habilitar borrado libre puntual (`DELETE` en reservas, clientes, mensajes, choferes, tarifas), exportación `.zip` y purga masiva / baja de empresa con doble confirmación.
   - En la app Android nativa (`com.moveflow.app`), aplicar tema dinámico de marca blanca (nombre, logo subido desde galería, color con contraste WCAG automático y acceso directo fijado en el inicio con el logo propio).
 - **Consecuencias:** Un único APK estándar para todos los clientes, cero costos variables absorbidos por la plataforma, cumplimiento de privacidad por diseño y operación ininterrumpida de Monit Tour como empresa #1.
+
+---
+
+## ADR-006: Asistente Agéntico Total con Confirmación Humana, Entrenamiento de Estilo del Bot y Seguridad Biométrica/PIN Opcional
+- **Estado:** Aceptada
+- **Fecha:** 2026-12-31
+- **Contexto:** Los operadores y dueños de empresas en MoveFlow necesitan poder consultar y ejecutar cualquier acción de gestión desde el celular en lenguaje natural o por voz (incluyendo modificar el tarifario en lote o ajustar cómo responde la IA a los pasajeros), manteniendo control total y seguridad frente a acciones sensibles.
+- **Decisión:**
+  - Implementar un **Asistente Agéntico** (`app/backend/services/agent_copilot.py` + `agent_router.py`) con Gemini Function Calling nativo usando la clave BYOK de cada empresa y aislamiento estricto por `tenant_id` y rol.
+  - Exigir **Human-in-the-Loop** (`AgentPendingAction` con preview estructurado antes/después o simulación Turno 1/Turno 2) para toda escritura o acción externa; para configuración de VPS/SSH, abrir de forma segura la pantalla nativa `ServerSetupScreen` sin exponer credenciales al LLM.
+  - Incorporar `TenantBotConfig` en `ai_orchestrator.py` para personalizar el estilo de respuesta al cliente (incluyendo respuestas concisas tras el primer saludo) respetando la separación neuro-simbólica (ADR-001).
+  - Sumar en Android (`FragmentActivity` + `androidx.biometric`) protección opcional con **huella, rostro o PIN del dispositivo** (`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`) configurable por el usuario tanto para desbloquear la app como para confirmar acciones del Asistente.
+- **Consecuencias:** Máxima capacidad de gestión conversacional en la 5.ª pestaña **Asistente**, cero mutaciones accidentales y protección física opcional elegida por cada usuario.

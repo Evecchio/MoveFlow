@@ -28,6 +28,14 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean("bg_notify_enabled", true)
         set(value) { prefs.edit().putBoolean("bg_notify_enabled", value).apply() }
 
+    var biometricAppLock: Boolean
+        get() = prefs.getBoolean("biometric_app_lock", false)
+        set(value) { prefs.edit().putBoolean("biometric_app_lock", value).apply() }
+
+    var biometricConfirmActions: Boolean
+        get() = prefs.getBoolean("biometric_confirm_actions", false)
+        set(value) { prefs.edit().putBoolean("biometric_confirm_actions", value).apply() }
+
     var tenantName: String
         get() = prefs.getString("tenant_name", "MoveFlow") ?: "MoveFlow"
         set(value) { prefs.edit().putString("tenant_name", value).apply() }

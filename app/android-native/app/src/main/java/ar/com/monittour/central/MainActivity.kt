@@ -6,10 +6,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -47,6 +47,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             var darkMode by remember { mutableStateOf(store.darkMode) }
             var bgNotify by remember { mutableStateOf(store.bgNotifyEnabled) }
+            var biometricAppLock by remember { mutableStateOf(store.biometricAppLock) }
+            var biometricConfirmActions by remember { mutableStateOf(store.biometricConfirmActions) }
+            var isAppUnlocked by remember { mutableStateOf(!store.biometricAppLock || store.token.isBlank()) }
+            var lockError by remember { mutableStateOf<String?>(null) }
             var serverUrl by remember { mutableStateOf(store.serverUrl) }
             var showServerSetup by remember { mutableStateOf(false) }
             var token by remember { mutableStateOf(store.token) }
@@ -103,6 +107,7 @@ class MainActivity : ComponentActivity() {
                                     store.token = newToken
                                     store.saveBranding(tenant)
                                     branding = tenant
+                                    isAppUnlocked = true
                                     token = newToken
                                     if (bgNotify) LiveSyncService.start(this@MainActivity)
                                 } catch (e: Exception) {
@@ -122,6 +127,7 @@ class MainActivity : ComponentActivity() {
                                     store.token = newToken
                                     store.saveBranding(tenant)
                                     branding = tenant
+                                    isAppUnlocked = true
                                     token = newToken
                                     if (bgNotify) LiveSyncService.start(this@MainActivity)
                                 } catch (e: Exception) {
@@ -132,6 +138,60 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     )
+                } else if (biometricAppLock && !isAppUnlocked) {
+                    LaunchedEffect(Unit) {
+                        BiometricHelper.authenticate(
+                            activity = this@MainActivity,
+                            title = "Desbloquear ${branding.name}",
+                            subtitle = "Usá tu huella, rostro o PIN del dispositivo",
+                            onSuccess = {
+                                lockError = null
+                                isAppUnlocked = true
+                            },
+                            onError = { msg -> lockError = msg }
+                        )
+                    }
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            BrandLogoBox(companyName = branding.name, logoUrl = branding.logoUrl, size = 64.dp, cornerRadius = 18.dp)
+                            Spacer(Modifier.height(16.dp))
+                            Text(branding.name, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Acceso protegido con huella o PIN",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp
+                            )
+                            lockError?.let {
+                                Spacer(Modifier.height(12.dp))
+                                Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.height(24.dp))
+                            Button(
+                                onClick = {
+                                    BiometricHelper.authenticate(
+                                        activity = this@MainActivity,
+                                        title = "Desbloquear ${branding.name}",
+                                        subtitle = "Usá tu huella, rostro o PIN del dispositivo",
+                                        onSuccess = {
+                                            lockError = null
+                                            isAppUnlocked = true
+                                        },
+                                        onError = { msg -> lockError = msg }
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Fingerprint, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Desbloquear con huella o PIN", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 } else {
                     LaunchedEffect(token, bgNotify) {
                         if (bgNotify) LiveSyncService.start(this@MainActivity)
@@ -139,6 +199,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     MainShell(
+                        activity = this@MainActivity,
                         api = api,
                         token = token,
                         serverUrl = serverUrl,
@@ -150,6 +211,8 @@ class MainActivity : ComponentActivity() {
                         },
                         darkMode = darkMode,
                         bgNotifyEnabled = bgNotify,
+                        biometricAppLock = biometricAppLock,
+                        biometricConfirmActions = biometricConfirmActions,
                         onToggleDarkMode = {
                             darkMode = it
                             store.darkMode = it
@@ -159,6 +222,39 @@ class MainActivity : ComponentActivity() {
                             store.bgNotifyEnabled = it
                             if (it) requestNotificationsIfNeeded()
                         },
+                        onToggleBiometricAppLock = { enabled ->
+                            if (!enabled) {
+                                biometricAppLock = false
+                                store.biometricAppLock = false
+                                isAppUnlocked = true
+                            } else {
+                                BiometricHelper.authenticate(
+                                    activity = this@MainActivity,
+                                    title = "Activar bloqueo con huella o PIN",
+                                    subtitle = "Confirmá tu identidad para proteger el acceso a la app",
+                                    onSuccess = {
+                                        biometricAppLock = true
+                                        store.biometricAppLock = true
+                                    }
+                                )
+                            }
+                        },
+                        onToggleBiometricConfirmActions = { enabled ->
+                            if (!enabled) {
+                                biometricConfirmActions = false
+                                store.biometricConfirmActions = false
+                            } else {
+                                BiometricHelper.authenticate(
+                                    activity = this@MainActivity,
+                                    title = "Proteger acciones del Asistente",
+                                    subtitle = "Confirmá tu identidad para exigir huella o PIN en cambios",
+                                    onSuccess = {
+                                        biometricConfirmActions = true
+                                        store.biometricConfirmActions = true
+                                    }
+                                )
+                            }
+                        },
                         onInstallApk = { apkUrl ->
                             AppUpdater.downloadAndInstall(this@MainActivity, api, apkUrl)
                         },
@@ -166,6 +262,7 @@ class MainActivity : ComponentActivity() {
                             LiveSyncService.stop(this@MainActivity)
                             store.clearSession()
                             branding = TenantBranding()
+                            isAppUnlocked = true
                             token = ""
                         }
                     )
@@ -190,6 +287,7 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainShell(
+    activity: FragmentActivity,
     api: MonitApi,
     token: String,
     serverUrl: String,
@@ -198,8 +296,12 @@ private fun MainShell(
     onBrandingUpdated: (TenantBranding) -> Unit,
     darkMode: Boolean,
     bgNotifyEnabled: Boolean,
+    biometricAppLock: Boolean,
+    biometricConfirmActions: Boolean,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleBgNotify: (Boolean) -> Unit,
+    onToggleBiometricAppLock: (Boolean) -> Unit,
+    onToggleBiometricConfirmActions: (Boolean) -> Unit,
     onInstallApk: suspend (String) -> Unit,
     onSessionExpired: () -> Unit
 ) {
@@ -227,8 +329,27 @@ private fun MainShell(
 
     var selectedCustomer by remember { mutableStateOf<CustomerItem?>(null) }
     var activeMessages by remember { mutableStateOf<List<ChatMessageItem>>(emptyList()) }
+    var agentGeminiConfigured by remember { mutableStateOf(true) }
+    var agentThreads by remember { mutableStateOf<List<AgentThreadItem>>(emptyList()) }
+    var activeAgentThread by remember { mutableStateOf<AgentThreadItem?>(null) }
+    var agentMessages by remember { mutableStateOf<List<AgentMessageItem>>(emptyList()) }
+    var agentSending by remember { mutableStateOf(false) }
+    var processingAgentActionId by remember { mutableStateOf<Int?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var updatingApk by remember { mutableStateOf(false) }
+
+    suspend fun refreshAgent() {
+        runCatching { api.getAgentThreads(token) }.getOrNull()?.let { res ->
+            agentGeminiConfigured = res.geminiConfigured
+            agentThreads = res.threads
+            val cur = activeAgentThread?.let { prev -> res.threads.find { it.id == prev.id } }
+                ?: res.threads.firstOrNull()
+            if (cur != null) {
+                activeAgentThread = cur
+                runCatching { api.getAgentMessages(token, cur.id) }.getOrNull()?.let { agentMessages = it }
+            }
+        }
+    }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -261,6 +382,7 @@ private fun MainShell(
             settings = api.getSettings(token)
             runCatching { api.getBranding(token) }.getOrNull()?.let { onBrandingUpdated(it) }
             runCatching { api.getIntegrations(token) }.getOrNull()?.let { integrations = it }
+            refreshAgent()
             appVersion = runCatching { api.getAppVersion() }.getOrNull()
             selectedCustomer?.let { cur ->
                 val (updatedCust, msgs) = api.getCustomerMessages(token, cur.id)
@@ -393,10 +515,11 @@ private fun MainShell(
         },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("Acción") })
-                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = { Icon(Icons.Default.People, null) }, label = { Text("CRM") })
-                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = { Icon(Icons.Default.DirectionsCar, null) }, label = { Text("Choferes") })
-                NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Ajustes") })
+                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("Acción", maxLines = 1, fontSize = 11.sp) })
+                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = { Icon(Icons.Default.People, null) }, label = { Text("CRM", maxLines = 1, fontSize = 11.sp) })
+                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = { Icon(Icons.Default.AutoAwesome, null) }, label = { Text("Asistente", maxLines = 1, fontSize = 11.sp) })
+                NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 }, icon = { Icon(Icons.Default.DirectionsCar, null) }, label = { Text("Choferes", maxLines = 1, fontSize = 11.sp) })
+                NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Ajustes", maxLines = 1, fontSize = 11.sp) })
             }
         }
     ) { padding ->
@@ -561,7 +684,123 @@ private fun MainShell(
                     }
                 )
 
-                2 -> DriversScreen(
+                2 -> AgentScreen(
+                    companyName = branding.name,
+                    geminiConfigured = agentGeminiConfigured,
+                    threads = agentThreads,
+                    activeThread = activeAgentThread,
+                    messages = agentMessages,
+                    sending = agentSending,
+                    processingActionId = processingAgentActionId,
+                    biometricConfirmEnabled = biometricConfirmActions,
+                    onSelectThread = { t ->
+                        activeAgentThread = t
+                        scope.launch {
+                            runCatching { api.getAgentMessages(token, t.id) }
+                                .onSuccess { agentMessages = it }
+                        }
+                    },
+                    onNewThread = {
+                        scope.launch {
+                            runCatching { api.createAgentThread(token) }
+                                .onSuccess { created ->
+                                    activeAgentThread = created
+                                    agentMessages = emptyList()
+                                    agentThreads = listOf(created) + agentThreads
+                                }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo crear charla") }
+                        }
+                    },
+                    onDeleteThread = { tid ->
+                        scope.launch {
+                            runCatching { api.deleteAgentThread(token, tid) }
+                                .onSuccess {
+                                    if (activeAgentThread?.id == tid) {
+                                        activeAgentThread = null
+                                        agentMessages = emptyList()
+                                    }
+                                    refreshAgent()
+                                }
+                        }
+                    },
+                    onSendMessage = { text ->
+                        scope.launch {
+                            agentSending = true
+                            try {
+                                val thread = activeAgentThread ?: api.createAgentThread(token).also {
+                                    activeAgentThread = it
+                                    agentThreads = listOf(it) + agentThreads
+                                }
+                                // Optimistic user bubble
+                                agentMessages = agentMessages + AgentMessageItem(
+                                    id = -(agentMessages.size + 1),
+                                    threadId = thread.id,
+                                    role = "user",
+                                    content = text,
+                                    toolsUsed = emptyList(),
+                                    pendingAction = null,
+                                    uiAction = null,
+                                    createdAt = null
+                                )
+                                val (updatedThread, _) = api.sendAgentMessage(token, thread.id, text)
+                                activeAgentThread = updatedThread
+                                agentMessages = api.getAgentMessages(token, updatedThread.id)
+                                refreshAgent()
+                            } catch (e: Exception) {
+                                snackbar.showSnackbar(e.message ?: "Error al consultar al Asistente")
+                            } finally {
+                                agentSending = false
+                            }
+                        }
+                    },
+                    onConfirmAction = { act ->
+                        val executeConfirm = {
+                            scope.launch {
+                                processingAgentActionId = act.id
+                                runCatching { api.confirmAgentAction(token, act.id) }
+                                    .onSuccess { (ok, detail) ->
+                                        snackbar.showSnackbar(detail.ifBlank { if (ok) "Acción aplicada" else "No se pudo aplicar" })
+                                        refreshAll(silent = true)
+                                    }
+                                    .onFailure { snackbar.showSnackbar(it.message ?: "Error al confirmar") }
+                                processingAgentActionId = null
+                            }
+                        }
+                        if (biometricConfirmActions) {
+                            BiometricHelper.authenticate(
+                                activity = activity,
+                                title = "Confirmar acción del Asistente",
+                                subtitle = act.summary.take(90),
+                                onSuccess = { executeConfirm() },
+                                onError = { err -> scope.launch { snackbar.showSnackbar(err) } }
+                            )
+                        } else {
+                            executeConfirm()
+                        }
+                    },
+                    onCancelAction = { act ->
+                        scope.launch {
+                            processingAgentActionId = act.id
+                            runCatching { api.cancelAgentAction(token, act.id) }
+                                .onSuccess {
+                                    snackbar.showSnackbar("Acción cancelada")
+                                    refreshAgent()
+                                }
+                            processingAgentActionId = null
+                        }
+                    },
+                    onUiAction = { uiAct ->
+                        when (uiAct.type) {
+                            "server_setup" -> onOpenServerSetup()
+                            "whatsapp_qr" -> showWaQrDialog = true
+                            "pricing_manager" -> showPricingScreen = true
+                            else -> onOpenServerSetup()
+                        }
+                    },
+                    onOpenGeminiSettings = { activeTab = 4 }
+                )
+
+                3 -> DriversScreen(
                     drivers = drivers,
                     onCreateDriver = { name, phone, vt, model, plate ->
                         scope.launch {
@@ -579,7 +818,7 @@ private fun MainShell(
                     }
                 )
 
-                3 -> SettingsScreen(
+                4 -> SettingsScreen(
                     branding = branding,
                     serverUrl = serverUrl,
                     systemStatus = systemStatus,
@@ -588,6 +827,8 @@ private fun MainShell(
                     integrations = integrations,
                     darkMode = darkMode,
                     bgNotifyEnabled = bgNotifyEnabled,
+                    biometricAppLock = biometricAppLock,
+                    biometricConfirmActions = biometricConfirmActions,
                     appVersion = appVersion,
                     updatingApk = updatingApk,
                     onOpenServerSetup = onOpenServerSetup,
@@ -678,6 +919,8 @@ private fun MainShell(
                     },
                     onToggleDarkMode = onToggleDarkMode,
                     onToggleBgNotify = onToggleBgNotify,
+                    onToggleBiometricAppLock = onToggleBiometricAppLock,
+                    onToggleBiometricConfirmActions = onToggleBiometricConfirmActions,
                     onToggleCentral = { enabled ->
                         scope.launch {
                             runCatching { api.updateSettings(token, centralEnabled = enabled) }

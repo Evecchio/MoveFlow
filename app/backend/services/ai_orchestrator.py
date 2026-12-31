@@ -10,8 +10,69 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend.config import settings
-from backend.models import Booking, Customer
+from backend.models import Booking, Customer, Message, Tenant, TenantBotConfig, TenantIntegration
 from backend.services.pricing_engine import calculate_quote, format_ars
+from backend.services.vault import decrypt_dict
+
+DEFAULT_BOT_STYLE_INSTRUCTIONS = (
+    "Tono cercano, profesional y claro. Saludá y presentate solo en el primer mensaje de la conversación; "
+    "en las respuestas siguientes andá directo al grano, economizando palabras pero sin sonar frío ni lejano."
+)
+
+
+def resolve_tenant_gemini_config(db: Session | None, tenant_id: int = 1) -> tuple[str, str]:
+    """Devuelve (api_key, model) usando la credencial BYOK del tenant si existe, o fallback global."""
+    api_key = settings.GEMINI_API_KEY or ""
+    model = settings.GEMINI_MODEL or "gemini-2.5-flash"
+    if db is not None:
+        row = (
+            db.query(TenantIntegration)
+            .filter(
+                TenantIntegration.tenant_id == int(tenant_id),
+                TenantIntegration.provider == "gemini",
+                TenantIntegration.enabled.is_(True),
+            )
+            .first()
+        )
+        if row and row.config_encrypted:
+            cfg = decrypt_dict(row.config_encrypted)
+            if str(cfg.get("api_key") or "").strip():
+                api_key = str(cfg["api_key"]).strip()
+            if str(cfg.get("model") or "").strip():
+                model = str(cfg["model"]).strip()
+    return api_key, model
+
+
+def get_or_create_bot_config(db: Session, tenant_id: int) -> TenantBotConfig:
+    cfg = db.query(TenantBotConfig).filter(TenantBotConfig.tenant_id == int(tenant_id)).first()
+    if not cfg:
+        cfg = TenantBotConfig(
+            tenant_id=int(tenant_id),
+            style_instructions=DEFAULT_BOT_STYLE_INSTRUCTIONS,
+            concise_after_greeting=True,
+            version=1,
+        )
+        db.add(cfg)
+        db.flush()
+    return cfg
+
+
+def _get_company_name(db: Session, tenant_id: int) -> str:
+    tenant = db.query(Tenant).filter(Tenant.id == int(tenant_id)).first()
+    return (tenant.name if tenant and tenant.name else settings.APP_NAME or "MoveFlow").strip()
+
+
+def _call_gemini_text_sync(api_key: str, model: str, prompt: str, temperature: float = 0.3) -> str:
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=model,
+        contents=[prompt],
+        config=types.GenerateContentConfig(temperature=temperature),
+    )
+    return (response.text or "").strip()
 
 logger = logging.getLogger("monit_tour.ai")
 
@@ -213,9 +274,13 @@ async def transcribe_and_extract_with_gemini(
     audio_mime: str | None,
     existing_booking: Booking,
     language: str,
+    api_key: str | None = None,
+    model: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Usa Gemini (SDK google-genai) en un hilo separado si GEMINI_API_KEY está configurada."""
-    if not settings.GEMINI_API_KEY:
+    """Usa Gemini (SDK google-genai) en un hilo separado si hay GEMINI_API_KEY configurada."""
+    effective_key = (api_key if api_key is not None else settings.GEMINI_API_KEY) or ""
+    effective_model = (model if model is not None else settings.GEMINI_MODEL) or "gemini-2.5-flash"
+    if not effective_key:
         LAST_AI_DIAGNOSTIC.update(
             {
                 "engine": "deterministic_fallback",
@@ -264,7 +329,7 @@ async def transcribe_and_extract_with_gemini(
             contents.append(types.Part.from_bytes(data=audio_bytes, mime_type=audio_mime or "audio/ogg"))
 
         raw_json = await asyncio.to_thread(
-            _call_gemini_sync, settings.GEMINI_API_KEY, settings.GEMINI_MODEL, contents
+            _call_gemini_sync, effective_key, effective_model, contents
         )
         cleaned = _strip_json_fences(raw_json)
         parsed = json.loads(cleaned) if cleaned else {}
@@ -273,7 +338,7 @@ async def transcribe_and_extract_with_gemini(
         LAST_AI_DIAGNOSTIC.update(
             {
                 "engine": "gemini",
-                "model": settings.GEMINI_MODEL,
+                "model": effective_model,
                 "latency_ms": latency_ms,
                 "last_error": None,
                 "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -409,7 +474,14 @@ def _vehicle_label(vehicle: str, lang: str) -> str:
     return labels.get(lang, labels["es"]).get(vehicle, vehicle)
 
 
-def _compose_missing_prompt(missing: list[str], booking: Booking, lang: str) -> str:
+def _compose_missing_prompt(
+    missing: list[str],
+    booking: Booking,
+    lang: str,
+    company_name: str = "MoveFlow",
+    is_first_bot_reply: bool = True,
+    concise_after_greeting: bool = True,
+) -> str:
     field_names = {
         "es": {
             "pickup": "dirección o barrio de salida",
@@ -435,26 +507,33 @@ def _compose_missing_prompt(missing: list[str], booking: Booking, lang: str) -> 
     }[lang]
     bullets = "\n".join(f"• {field_names[m]}" for m in missing)
 
+    if not is_first_bot_reply and concise_after_greeting:
+        if lang == "en":
+            return f"Got it! I just need these details to quote right away:\n{bullets}"
+        if lang == "pt":
+            return f"Perfeito! Só falta confirmar:\n{bullets}"
+        return f"¡Genial! Para pasarte el presupuesto solo me falta:\n{bullets}"
+
     if lang == "en":
         return (
-            "Hello! Welcome to Monit Tour Buenos Aires (24/7 private transfers).\n"
+            f"Hello! Welcome to {company_name} (24/7 private transfers).\n"
             f"To give you an exact quote, could you share:\n{bullets}\n"
             "(Let us know if you travel with a pet, need Isofix, extra stops, or a flight number.)"
         )
     if lang == "pt":
         return (
-            "Olá! Bem-vindo à Monit Tour Buenos Aires (traslados privados 24h).\n"
+            f"Olá! Bem-vindo à {company_name} (traslados privados 24h).\n"
             f"Para passar o orçamento exato agora mesmo, só preciso de:\n{bullets}\n"
             "(Se viajar com pet, precisar de Isofix, paradas extras ou tiver número de voo, pode me avisar.)"
         )
     return (
-        "¡Hola! Gracias por escribir a Monit Tour Buenos Aires (traslados privados 24 hs).\n"
+        f"¡Hola! Gracias por escribir a {company_name} (traslados privados 24 hs).\n"
         f"Para pasarte el presupuesto exacto en el acto, solo me falta que me confirmes:\n{bullets}\n"
         "(Si viajás con mascota, necesitás Isofix, paradas extra o tenés número de vuelo, avisame así lo dejamos anotado.)"
     )
 
 
-def _compose_quote_reply(booking: Booking, lang: str) -> str:
+def _compose_quote_reply(booking: Booking, lang: str, company_name: str = "MoveFlow") -> str:
     veh = _vehicle_label(booking.vehicle_type or "auto", lang)
     price = format_ars(booking.estimated_price, booking.currency)
     extras = []
@@ -470,7 +549,7 @@ def _compose_quote_reply(booking: Booking, lang: str) -> str:
 
     if lang == "en":
         return (
-            f"Here is your Monit Tour quote:\n"
+            f"Here is your {company_name} quote:\n"
             f"• Route: {booking.pickup_address} → {booking.destination}\n"
             f"• Date & time: {booking.pickup_datetime}\n"
             f"• Vehicle: {veh} ({booking.passengers} pax · {booking.luggage_info or f'{booking.large_bags} bags'})\n"
@@ -479,7 +558,7 @@ def _compose_quote_reply(booking: Booking, lang: str) -> str:
         )
     if lang == "pt":
         return (
-            f"Segue o seu orçamento na Monit Tour:\n"
+            f"Segue o seu orçamento na {company_name}:\n"
             f"• Trajeto: {booking.pickup_address} → {booking.destination}\n"
             f"• Data e horário: {booking.pickup_datetime}\n"
             f"• Veículo: {veh} ({booking.passengers} pax · {booking.luggage_info or f'{booking.large_bags} malas'})\n"
@@ -487,7 +566,7 @@ def _compose_quote_reply(booking: Booking, lang: str) -> str:
             "Responda *CONFIRMO* para deixar sua reserva garantida."
         )
     return (
-        f"Acá tenés tu presupuesto de Monit Tour:\n"
+        f"Acá tenés tu presupuesto de {company_name}:\n"
         f"• Recorrido: {booking.pickup_address} → {booking.destination}\n"
         f"• Fecha y hora: {booking.pickup_datetime}\n"
         f"• Vehículo asignado: {veh} ({booking.passengers} pax · {booking.luggage_info or f'{booking.large_bags} valijas'})\n"
@@ -575,6 +654,126 @@ def _compose_confirmed_reply(booking: Booking, lang: str) -> str:
     )
 
 
+async def _render_natural_reply(
+    base_reply: str,
+    *,
+    company_name: str,
+    lang: str,
+    is_first_bot_reply: bool,
+    bot_cfg: TenantBotConfig,
+    recent_history: list[str],
+    api_key: str,
+    model: str,
+) -> str:
+    """Reescribe la respuesta determinística con Gemini respetando las reglas de estilo de la empresa.
+    Nunca altera precios, fechas, rutas ni números de reserva; cae al texto base si falla o no hay API Key.
+    """
+    instructions = (bot_cfg.style_instructions or "").strip()
+    if not api_key or not instructions:
+        return base_reply
+
+    history_block = "\n".join(recent_history[-6:]) if recent_history else "(sin mensajes previos)"
+    concise_rule = (
+        "Como ya te presentaste y saludaste anteriormente en esta conversación, NO vuelvas a saludar ni presentarte; andá directo al grano economizando palabras pero manteniendo cercanía."
+        if (not is_first_bot_reply and bot_cfg.concise_after_greeting)
+        else (
+            "Es tu primer mensaje en esta conversación: podés saludar brevemente y mencionar a la empresa."
+            if is_first_bot_reply
+            else "Respondé de forma natural según las directivas de estilo."
+        )
+    )
+    lang_label = {"es": "español rioplatense/argentino", "en": "English", "pt": "português"}.get(lang, "español")
+    prompt = (
+        f"Sos el asistente de atención al cliente de {company_name}.\n"
+        f"Idioma obligatorio: {lang_label}.\n"
+        f"Directivas de estilo de la empresa:\n{instructions}\n\n"
+        f"Regla de turno actual: {concise_rule}\n\n"
+        f"Historial reciente del chat:\n{history_block}\n\n"
+        "REGLAS ESTRICTAS:\n"
+        "1. Conservá EXACTAMENTE todos los números, tarifas, monedas, direcciones, fechas, horarios, vehículos y códigos de reserva del mensaje base.\n"
+        "2. No inventes datos ni promesas que no estén en el mensaje base.\n"
+        "3. Devolvé ÚNICAMENTE el texto final para enviar al cliente (sin comillas ni explicaciones).\n\n"
+        f"Mensaje base determinístico:\n{base_reply}"
+    )
+    try:
+        rewritten = await asyncio.to_thread(_call_gemini_text_sync, api_key, model, prompt, 0.25)
+        if rewritten and len(rewritten) >= 12:
+            return rewritten.strip()
+    except Exception as exc:
+        logger.warning("Natural reply fallback activado: %s", exc)
+    return base_reply
+
+
+async def simulate_bot_style(
+    db: Session,
+    tenant_id: int,
+    style_instructions: str,
+    concise_after_greeting: bool = True,
+) -> dict[str, Any]:
+    """Simula 2 turnos de atención (Turno 1 saludo vs Turno 2 seguimiento) para previsualizar el estilo."""
+    company_name = _get_company_name(db, tenant_id)
+    api_key, model = resolve_tenant_gemini_config(db, tenant_id)
+    tmp_cfg = TenantBotConfig(
+        tenant_id=int(tenant_id),
+        style_instructions=style_instructions.strip(),
+        concise_after_greeting=bool(concise_after_greeting),
+        version=1,
+    )
+    dummy_booking = Booking(
+        tenant_id=int(tenant_id),
+        customer_id=0,
+        pickup_address="Palermo, Buenos Aires",
+        destination="Aeropuerto Internacional de Ezeiza (EZE)",
+        pickup_datetime="mañana 15:30 hs",
+    )
+    turn1_client = "Hola, necesito un traslado mañana a las 15:30 desde Palermo a Ezeiza"
+    turn1_base = _compose_missing_prompt(
+        ["passengers", "luggage"],
+        dummy_booking,
+        "es",
+        company_name=company_name,
+        is_first_bot_reply=True,
+        concise_after_greeting=concise_after_greeting,
+    )
+    turn1_reply = await _render_natural_reply(
+        turn1_base,
+        company_name=company_name,
+        lang="es",
+        is_first_bot_reply=True,
+        bot_cfg=tmp_cfg,
+        recent_history=[f"Cliente: {turn1_client}"],
+        api_key=api_key,
+        model=model,
+    )
+
+    turn2_client = "Somos 3 pasajeros"
+    turn2_base = _compose_missing_prompt(
+        ["luggage"],
+        dummy_booking,
+        "es",
+        company_name=company_name,
+        is_first_bot_reply=False,
+        concise_after_greeting=concise_after_greeting,
+    )
+    turn2_reply = await _render_natural_reply(
+        turn2_base,
+        company_name=company_name,
+        lang="es",
+        is_first_bot_reply=False,
+        bot_cfg=tmp_cfg,
+        recent_history=[f"Cliente: {turn1_client}", f"Bot: {turn1_reply}", f"Cliente: {turn2_client}"],
+        api_key=api_key,
+        model=model,
+    )
+    return {
+        "engine": "gemini" if api_key else "deterministic_fallback",
+        "company_name": company_name,
+        "concise_after_greeting": bool(concise_after_greeting),
+        "turn_1": {"client": turn1_client, "bot": turn1_reply},
+        "turn_2": {"client": turn2_client, "bot": turn2_reply},
+    }
+
+
 async def process_customer_turn(
     db: Session,
     customer: Customer,
@@ -588,8 +787,31 @@ async def process_customer_turn(
     - Resuelve encuesta 1-5 si estaba pendiente
     - Extrae datos (Gemini + fallback determinístico)
     - Ejecuta motor determinístico de precios y reglas de aprobación
+    - Redacta respuesta respetando TenantBotConfig y si ya saludó previamente
     Devuelve: {reply, transcript, booking, needs_approval_alert, low_rating_alert}
     """
+    tenant_id = int(customer.tenant_id or 1)
+    company_name = _get_company_name(db, tenant_id)
+    bot_cfg = get_or_create_bot_config(db, tenant_id)
+    api_key, model = resolve_tenant_gemini_config(db, tenant_id)
+
+    prior_bot_msgs = (
+        db.query(Message)
+        .filter(Message.customer_id == customer.id, Message.sender == "bot")
+        .count()
+    )
+    is_first_bot_reply = prior_bot_msgs == 0
+    recent_rows = (
+        db.query(Message)
+        .filter(Message.customer_id == customer.id)
+        .order_by(Message.id.desc())
+        .limit(6)
+        .all()
+    )
+    recent_history = [
+        f"{'Cliente' if m.sender == 'client' else 'Bot'}: {m.content}" for m in reversed(recent_rows)
+    ]
+
     booking = (
         db.query(Booking)
         .filter(
@@ -602,6 +824,7 @@ async def process_customer_turn(
     if not booking:
         now_hour = datetime.now().hour
         booking = Booking(
+            tenant_id=tenant_id,
             customer_id=customer.id,
             status="nueva_consulta",
             is_after_hours=(now_hour >= 20 or now_hour < 8),
@@ -610,11 +833,11 @@ async def process_customer_turn(
         db.flush()
 
     transcript, gemini_data = await transcribe_and_extract_with_gemini(
-        raw_text, audio_bytes, audio_mime, booking, customer.language
+        raw_text, audio_bytes, audio_mime, booking, customer.language, api_key=api_key, model=model
     )
     effective_text = (transcript or raw_text or "").strip()
     if not effective_text and audio_bytes:
-        effective_text = "[Nota de voz recibida — cargá GEMINI_API_KEY en .env para transcribir audios automáticamente]"
+        effective_text = "[Nota de voz recibida — cargá GEMINI_API_KEY en Ajustes para transcribir audios automáticamente]"
 
     heur_data = _heuristic_extract(effective_text, booking)
     # Merge: Gemini takes precedence when non-null, heuristics fill gaps
@@ -625,6 +848,18 @@ async def process_customer_turn(
 
     if "language" not in merged:
         merged["language"] = _detect_language(effective_text, customer.language)
+
+    async def _finalize(base_reply: str) -> str:
+        return await _render_natural_reply(
+            base_reply,
+            company_name=company_name,
+            lang=customer.language or "es",
+            is_first_bot_reply=is_first_bot_reply,
+            bot_cfg=bot_cfg,
+            recent_history=recent_history + [f"Cliente: {effective_text}"],
+            api_key=api_key,
+            model=model,
+        )
 
     # 1) Check pending post-trip rating (Stage 5)
     if customer.awaiting_rating_booking_id and merged.get("rating_value"):
@@ -646,7 +881,7 @@ async def process_customer_turn(
                 else f"Thank you for rating us {rating_val}/5! We'd love your quick review on Google: {settings.GOOGLE_REVIEWS_URL}"
             )
             return {
-                "reply": reply,
+                "reply": await _finalize(reply),
                 "transcript": effective_text,
                 "booking": rated_booking or booking,
                 "needs_approval_alert": False,
@@ -654,13 +889,13 @@ async def process_customer_turn(
             }
         else:
             reply = (
-                "Lamentamos mucho que el traslado no haya estado a la altura. "
-                "Ya le avisé en privado a Sergio, el titular de Monit Tour, para que te contacte personalmente hoy mismo y lo resuelva."
+                f"Lamentamos mucho que el traslado no haya estado a la altura. "
+                f"Ya le avisé en privado al responsable de {company_name} para que te contacte personalmente hoy mismo y lo resuelva."
                 if lang == "es"
-                else "We are very sorry your experience wasn't great. I just alerted Sergio (owner of Monit Tour) privately so he can follow up personally."
+                else f"We are very sorry your experience wasn't great. I just alerted the manager of {company_name} privately so they can follow up personally."
             )
             return {
-                "reply": reply,
+                "reply": await _finalize(reply),
                 "transcript": effective_text,
                 "booking": rated_booking or booking,
                 "needs_approval_alert": False,
@@ -672,11 +907,11 @@ async def process_customer_turn(
             }
 
     # 2) Normal quote/booking flow
-    # If already waiting for Sergio's Step 1 approval, don't overwrite or reveal price
+    # If already waiting for Step 1 approval, don't overwrite or reveal price
     if booking.status == "esperando_aprobacion" and not booking.approved_by_sergio:
         lang = customer.language or "es"
         return {
-            "reply": _compose_special_pending_reply(booking, lang),
+            "reply": await _finalize(_compose_special_pending_reply(booking, lang)),
             "transcript": effective_text,
             "booking": booking,
             "needs_approval_alert": False,
@@ -694,7 +929,7 @@ async def process_customer_turn(
             booking.status = "cancelada"
             db.commit()
             return {
-                "reply": _compose_passenger_cancelled_reply(booking, lang),
+                "reply": await _finalize(_compose_passenger_cancelled_reply(booking, lang)),
                 "transcript": effective_text,
                 "booking": booking,
                 "needs_approval_alert": False,
@@ -703,11 +938,10 @@ async def process_customer_turn(
                 "low_rating_alert": None,
             }
         if merged.get("wants_confirm") and booking.estimated_price:
-            # Paso 2: vuelve a Sergio para confirmación final y despacho al chofer
             booking.status = "pendiente_despacho"
             db.commit()
             return {
-                "reply": _compose_passenger_confirmed_pending_dispatch_reply(booking, lang),
+                "reply": await _finalize(_compose_passenger_confirmed_pending_dispatch_reply(booking, lang)),
                 "transcript": effective_text,
                 "booking": booking,
                 "needs_approval_alert": False,
@@ -720,8 +954,16 @@ async def process_customer_turn(
     missing = _missing_fields(booking)
     if missing:
         db.commit()
+        base_missing = _compose_missing_prompt(
+            missing,
+            booking,
+            lang,
+            company_name=company_name,
+            is_first_bot_reply=is_first_bot_reply,
+            concise_after_greeting=bot_cfg.concise_after_greeting,
+        )
         return {
-            "reply": _compose_missing_prompt(missing, booking, lang),
+            "reply": await _finalize(base_missing),
             "transcript": effective_text,
             "booking": booking,
             "needs_approval_alert": False,
@@ -739,14 +981,14 @@ async def process_customer_turn(
     must_preapprove = settings.REQUIRE_SERGIO_PREAPPROVAL_ALL or quote.requires_approval
     booking.requires_approval = must_preapprove
     booking.approval_reason = quote.approval_reason or (
-        "1ª confirmación de presupuesto y disponibilidad (Sergio)" if must_preapprove else None
+        "1ª confirmación de presupuesto y disponibilidad" if must_preapprove else None
     )
 
     if must_preapprove and not booking.approved_by_sergio:
         booking.status = "esperando_aprobacion"
         db.commit()
         return {
-            "reply": _compose_special_pending_reply(booking, lang),
+            "reply": await _finalize(_compose_special_pending_reply(booking, lang)),
             "transcript": effective_text,
             "booking": booking,
             "needs_approval_alert": True,
@@ -759,7 +1001,7 @@ async def process_customer_turn(
     booking.status = "presupuesto_enviado"
     db.commit()
     return {
-        "reply": _compose_quote_reply(booking, lang),
+        "reply": await _finalize(_compose_quote_reply(booking, lang, company_name=company_name)),
         "transcript": effective_text,
         "booking": booking,
         "needs_approval_alert": False,

@@ -187,6 +187,54 @@ data class WaStatusInfo(
     val qrDataUrl: String?
 )
 
+data class AgentThreadItem(
+    val id: Int,
+    val title: String,
+    val updatedAt: String?
+)
+
+data class AgentThreadsResponse(
+    val geminiConfigured: Boolean,
+    val geminiModel: String,
+    val threads: List<AgentThreadItem>
+)
+
+data class AgentPreviewRow(
+    val label: String,
+    val value: String,
+    val before: String? = null,
+    val after: String? = null
+)
+
+data class AgentPendingActionItem(
+    val id: Int,
+    val toolName: String,
+    val riskLevel: String,
+    val summary: String,
+    val status: String,
+    val previewType: String,
+    val previewRows: List<AgentPreviewRow>,
+    val simTurn1: String? = null,
+    val simTurn2: String? = null,
+    val resultDetail: String? = null
+)
+
+data class AgentUiActionItem(
+    val type: String,
+    val label: String
+)
+
+data class AgentMessageItem(
+    val id: Int,
+    val threadId: Int,
+    val role: String,
+    val content: String,
+    val toolsUsed: List<String>,
+    val pendingAction: AgentPendingActionItem?,
+    val uiAction: AgentUiActionItem?,
+    val createdAt: String?
+)
+
 private fun JSONObject.strOrNull(key: String): String? {
     if (!has(key) || isNull(key)) return null
     val v = optString(key, "").trim()
@@ -410,6 +458,67 @@ object JsonParsers {
         phone = obj.strOrNull("phone"),
         qrDataUrl = obj.strOrNull("qr_data_url")
     )
+
+    fun parseAgentThread(obj: JSONObject): AgentThreadItem = AgentThreadItem(
+        id = obj.optInt("id"),
+        title = obj.optString("title", "Nueva charla"),
+        updatedAt = obj.strOrNull("updated_at")
+    )
+
+    fun parseAgentPendingAction(obj: JSONObject?): AgentPendingActionItem? {
+        if (obj == null) return null
+        val prev = obj.optJSONObject("preview")
+        val prevType = prev?.optString("type", "kv") ?: "kv"
+        val rowsArr = prev?.optJSONArray("rows")
+        val rows = if (rowsArr != null) {
+            List(rowsArr.length()) { idx ->
+                val r = rowsArr.getJSONObject(idx)
+                AgentPreviewRow(
+                    label = r.optString("label", ""),
+                    value = r.optString("value", ""),
+                    before = r.strOrNull("before"),
+                    after = r.strOrNull("after")
+                )
+            }
+        } else emptyList()
+        val resObj = obj.optJSONObject("result")
+        return AgentPendingActionItem(
+            id = obj.optInt("id"),
+            toolName = obj.optString("tool_name", ""),
+            riskLevel = obj.optString("risk_level", "write"),
+            summary = obj.optString("summary", ""),
+            status = obj.optString("status", "pending"),
+            previewType = prevType,
+            previewRows = rows,
+            simTurn1 = prev?.strOrNull("turn_1_bot"),
+            simTurn2 = prev?.strOrNull("turn_2_bot"),
+            resultDetail = resObj?.strOrNull("detail")
+        )
+    }
+
+    fun parseAgentMessage(obj: JSONObject): AgentMessageItem {
+        val toolsArr = obj.optJSONArray("tools_used")
+        val tools = if (toolsArr != null) {
+            List(toolsArr.length()) { idx -> toolsArr.optString(idx, "") }.filter { it.isNotBlank() }
+        } else emptyList()
+        val uiObj = obj.optJSONObject("ui_action")
+        val uiAction = uiObj?.let {
+            AgentUiActionItem(
+                type = it.optString("type", "server_setup"),
+                label = it.optString("label", "Abrir pantalla")
+            )
+        }
+        return AgentMessageItem(
+            id = obj.optInt("id"),
+            threadId = obj.optInt("thread_id"),
+            role = obj.optString("role", "assistant"),
+            content = obj.optString("content", ""),
+            toolsUsed = tools,
+            pendingAction = parseAgentPendingAction(obj.optJSONObject("pending_action")),
+            uiAction = uiAction,
+            createdAt = obj.strOrNull("created_at")
+        )
+    }
 
     fun <T> mapArray(arr: JSONArray?, mapper: (JSONObject) -> T): List<T> {
         if (arr == null) return emptyList()
