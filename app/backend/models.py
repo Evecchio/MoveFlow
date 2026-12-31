@@ -49,6 +49,7 @@ class Driver(Base):
     name = Column(String(120), nullable=False)
     phone = Column(String(50), nullable=True)
     telegram_chat_id = Column(String(80), nullable=True)
+    preferred_channel = Column(String(30), nullable=False, default="default")  # default | whatsapp | telegram | whatsapp_y_telegram
     vehicle_type = Column(String(50), nullable=False, default="auto")  # auto | minivan | combi_19
     vehicle_model = Column(String(120), nullable=True)
     license_plate = Column(String(40), nullable=True)
@@ -119,6 +120,11 @@ class Booking(Base):
     driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="SET NULL"), nullable=True)
     dispatched_at = Column(DateTime(timezone=True), nullable=True)
     driver_accepted_at = Column(DateTime(timezone=True), nullable=True)
+    driver_progress = Column(String(40), nullable=True)  # asignado | en_camino | en_puerta | pasajero_a_bordo | finalizado
+    en_camino_at = Column(DateTime(timezone=True), nullable=True)
+    arrived_pickup_at = Column(DateTime(timezone=True), nullable=True)
+    on_board_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
     driver_timeout_alerted = Column(Boolean, nullable=False, default=False)
     rejected_driver_ids = Column(String(255), nullable=True)
     confirmed_24h = Column(Boolean, nullable=False, default=False)
@@ -134,3 +140,22 @@ class Booking(Base):
 
     customer = relationship("Customer", back_populates="bookings")
     driver = relationship("Driver", back_populates="bookings")
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key = Column(String(100), primary_key=True)
+    value = Column(Text, nullable=False, default="")
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    endpoint = Column(Text, unique=True, nullable=False)
+    p256dh = Column(String(255), nullable=False)
+    auth = Column(String(255), nullable=False)
+    user_agent = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

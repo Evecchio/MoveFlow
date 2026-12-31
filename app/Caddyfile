@@ -1,0 +1,6 @@
+{$DOMAIN::80} {
+    encode gzip zstd
+    reverse_proxy backend:8000 {
+        flush_interval -1
+    }
+}

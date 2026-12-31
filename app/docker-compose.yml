@@ -1,81 +1,64 @@
 services:
-  db:
-    image: postgres:16-alpine
-    container_name: monit_db
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: monittour-backend
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
-      POSTGRES_DB: monit_tour
-      POSTGRES_USER: monit
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-monit_secret}
+      - BACKEND_HOST=0.0.0.0
+      - BACKEND_PORT=8000
+      - WA_BRIDGE_URL=http://wa-bridge:3001
     volumes:
-      - ./pg_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U monit -d monit_tour"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      - ./data:/app/data
+      - ./backups:/app/backups
+      - ./.env:/app/.env
+    depends_on:
+      - wa-bridge
+    networks:
+      - monittour-net
 
   wa-bridge:
     build:
       context: ./wa-bridge
-    container_name: monit_wa_bridge
+      dockerfile: Dockerfile
+    container_name: monittour-wa-bridge
     restart: unless-stopped
     env_file:
       - .env
     environment:
-      WA_BRIDGE_PORT: "3001"
-      BACKEND_INTERNAL_URL: http://backend:8000
-      WA_AUTH_DIR: /data/wa_auth
-    volumes:
-      - ./data/wa_auth:/data/wa_auth
-    ports:
-      - "3001:3001"
-
-  backend:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-    container_name: monit_backend
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-      wa-bridge:
-        condition: service_started
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql+psycopg://monit:${POSTGRES_PASSWORD:-monit_secret}@db:5432/monit_tour
-      WA_BRIDGE_URL: http://wa-bridge:3001
+      - WA_BRIDGE_PORT=3001
+      - BACKEND_INTERNAL_URL=http://backend:8000
     volumes:
       - ./data:/app/data
-      - ./backups:/app/backups
-    ports:
-      - "${BACKEND_PORT:-8000}:8000"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
-      interval: 20s
-      timeout: 5s
-      retries: 3
+      - ./.env:/app/.env:ro
+    networks:
+      - monittour-net
 
-  tunnel:
-    image: cloudflare/cloudflared:latest
-    container_name: monit_tunnel
+  caddy:
+    image: caddy:2-alpine
+    container_name: monittour-caddy
     restart: unless-stopped
-    profiles: ["tunnel"]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${VPS_DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
     depends_on:
       - backend
-    command: tunnel --no-autoupdate --url http://backend:8000
+    networks:
+      - monittour-net
 
-  backup:
-    image: postgres:16-alpine
-    container_name: monit_backup
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:-monit_secret}
-    volumes:
-      - ./backups:/backups
-    entrypoint: ["/bin/sh", "-c", "while true; do pg_dump -h db -U monit monit_tour | gzip > /backups/monit_$(date +%Y-%m-%d).sql.gz; sleep 86400; done"]
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  monittour-net:
+    driver: bridge

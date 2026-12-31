@@ -11,6 +11,7 @@ from backend.database import SessionLocal
 from backend.models import Booking, Customer, Driver, Message
 from backend.services.driver_recommender import recommend_driver
 from backend.services.pricing_engine import format_ars
+from backend.services.push_service import fire_push_async
 from backend.services.telegram_service import telegram_service
 from backend.services.whatsapp_client import build_wa_me_link, send_whatsapp_message
 
@@ -18,11 +19,17 @@ logger = logging.getLogger("monit_tour.scheduler")
 
 scheduler = AsyncIOScheduler(timezone="America/Argentina/Buenos_Aires")
 _deliver_callback: Callable[[Session, Customer, str, str], Awaitable[None]] | None = None
+_admin_broadcast_callback: Callable[[dict[str, Any]], Awaitable[None]] | None = None
 
 
-def set_delivery_handler(handler: Callable[[Session, Customer, str, str], Awaitable[None]]) -> None:
-    global _deliver_callback
+def set_delivery_handler(
+    handler: Callable[[Session, Customer, str, str], Awaitable[None]],
+    admin_broadcast: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+) -> None:
+    global _deliver_callback, _admin_broadcast_callback
     _deliver_callback = handler
+    if admin_broadcast is not None:
+        _admin_broadcast_callback = admin_broadcast
 
 
 async def _deliver_to_customer(db: Session, customer: Customer, text: str) -> None:
@@ -98,7 +105,7 @@ async def trigger_flight_delay_alert(
             await telegram_service._call("sendMessage", {"chat_id": booking.driver.telegram_chat_id, "text": driver_msg})
             driver_notified = True
         if booking.driver.phone:
-            res = await send_whatsapp_message(booking.driver.phone, driver_msg)
+            res = await send_whatsapp_message(booking.driver.phone, driver_msg, bypass_allowlist=True)
             driver_notified = driver_notified or bool(res.get("ok"))
 
     return {
@@ -213,6 +220,7 @@ async def check_driver_accept_timeouts() -> None:
             )
             .all()
         )
+        owner_ch = (settings.OWNER_NOTIFY_CHANNEL or "solo_app").strip().lower()
         for b in pending:
             disp_at = b.dispatched_at
             if disp_at.tzinfo is None:
@@ -222,13 +230,36 @@ async def check_driver_accept_timeouts() -> None:
                 db.commit()
                 drv_name = b.driver.name if b.driver else "Chofer"
                 rec = recommend_driver(db, b)
-                await telegram_service.send_final_dispatch_card(
-                    db,
-                    b,
-                    b.customer,
-                    recommendation=rec,
-                    heading=f"⏰ SIN RESPUESTA DEL CHOFER ({settings.DRIVER_ACCEPT_TIMEOUT_MINUTES} min) — Reserva #{b.id} ({drv_name} aún no aceptó)",
+                title = f"⏰ Sin respuesta de {drv_name} · #{b.id}"
+                detail = (
+                    f"Pasaron {settings.DRIVER_ACCEPT_TIMEOUT_MINUTES} min sin aceptación "
+                    f"({b.pickup_address or 'Origen'} → {b.destination or 'Destino'}). Podés reasignar."
                 )
+                fire_push_async(title=title, body=detail, url="/", tag=f"timeout-{b.id}")
+                if _admin_broadcast_callback:
+                    await _admin_broadcast_callback(
+                        {
+                            "type": "alert",
+                            "level": "warn",
+                            "title": title,
+                            "detail": detail,
+                            "booking_id": b.id,
+                        }
+                    )
+                if owner_ch in {"telegram", "whatsapp_y_telegram"}:
+                    await telegram_service.send_final_dispatch_card(
+                        db,
+                        b,
+                        b.customer,
+                        recommendation=rec,
+                        heading=f"⏰ SIN RESPUESTA DEL CHOFER ({settings.DRIVER_ACCEPT_TIMEOUT_MINUTES} min) — Reserva #{b.id} ({drv_name} aún no aceptó)",
+                    )
+                if owner_ch in {"whatsapp", "whatsapp_y_telegram"} and settings.SERGIO_PHONE:
+                    await send_whatsapp_message(
+                        settings.SERGIO_PHONE,
+                        f"{title}\n{detail}\nAbrí la App Monit Tour para reasignar chofer.",
+                        bypass_allowlist=True,
+                    )
     except Exception as exc:
         logger.warning("Error revisando timeouts de chofer: %s", exc)
     finally:

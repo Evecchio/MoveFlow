@@ -43,6 +43,9 @@ class TelegramService:
         self._on_topic_reply: Callable[[int, str], Awaitable[None]] | None = None
         self._on_callback_action: Callable[[str, str | None, str | None, int | None], Awaitable[str]] | None = None
         self._on_price_edit_submit: Callable[[int, float, str, int | None], Awaitable[str]] | None = None
+        self._on_client_message: Callable[[str, str | None, str], Awaitable[None]] | None = None
+        self._on_driver_message: Callable[[str, str], Awaitable[bool]] | None = None
+        self._on_driver_link: Callable[[int, str, str | None], Awaitable[str]] | None = None
         # Pending price edits keyed by (chat_id, topic_id) -> booking_id
         self._pending_price_edits: dict[tuple[str, int | None], int] = {}
 
@@ -58,6 +61,7 @@ class TelegramService:
         return {
             "configured": self.configured,
             "bot_username": self._bot_username,
+            "group_enabled": settings.TELEGRAM_GROUP_ENABLED,
             "group_id_set": bool(settings.TELEGRAM_GROUP_ID),
             "sergio_chat_set": bool(settings.SERGIO_TELEGRAM_CHAT_ID),
             "polling_active": bool(self._poll_task and not self._poll_task.done()),
@@ -69,10 +73,16 @@ class TelegramService:
         on_topic_reply: Callable[[int, str], Awaitable[None]],
         on_callback_action: Callable[[str, str | None, str | None, int | None], Awaitable[str]],
         on_price_edit_submit: Callable[[int, float, str, int | None], Awaitable[str]] | None = None,
+        on_client_message: Callable[[str, str | None, str], Awaitable[None]] | None = None,
+        on_driver_message: Callable[[str, str], Awaitable[bool]] | None = None,
+        on_driver_link: Callable[[int, str, str | None], Awaitable[str]] | None = None,
     ) -> None:
         self._on_topic_reply = on_topic_reply
         self._on_callback_action = on_callback_action
         self._on_price_edit_submit = on_price_edit_submit
+        self._on_client_message = on_client_message
+        self._on_driver_message = on_driver_message
+        self._on_driver_link = on_driver_link
 
     def start_price_edit(self, chat_id: str, topic_id: int | None, booking_id: int) -> None:
         self._pending_price_edits[(str(chat_id), topic_id)] = booking_id
@@ -104,7 +114,7 @@ class TelegramService:
         return await self._call("sendMessage", payload)
 
     async def ensure_customer_topic(self, db: Session, customer: Customer, hint: str = "") -> int | None:
-        if not self.configured or not settings.TELEGRAM_GROUP_ID:
+        if not self.configured or not settings.TELEGRAM_GROUP_ENABLED or not settings.TELEGRAM_GROUP_ID:
             return customer.telegram_topic_id
         if customer.telegram_topic_id:
             return customer.telegram_topic_id
@@ -140,13 +150,13 @@ class TelegramService:
             "sergio": "🧑‍💼 Sergio (CRM):",
         }.get(sender, f"{sender}:")
 
-        if settings.TELEGRAM_GROUP_ID:
+        if settings.TELEGRAM_GROUP_ENABLED and settings.TELEGRAM_GROUP_ID:
             topic_id = await self.ensure_customer_topic(db, customer, hint=hint)
             await self.send_text(settings.TELEGRAM_GROUP_ID, f"{prefix}\n{text}", topic_id=topic_id)
             return
 
-        if settings.SERGIO_TELEGRAM_CHAT_ID:
-            await self.send_text(settings.SERGIO_TELEGRAM_CHAT_ID, f"{prefix}\n{text}")
+        # Si el grupo está deshabilitado, no espejamos cada mensaje al chat privado para no saturar al dueño.
+        return
 
     async def send_approval_card(
         self,
@@ -158,11 +168,12 @@ class TelegramService:
         """Paso 1: Primera confirmación de Sergio antes de enviar presupuesto al cliente (con edición de importe)."""
         if not self.configured:
             return
-        chat_id = settings.TELEGRAM_GROUP_ID or settings.SERGIO_TELEGRAM_CHAT_ID
+        use_group = bool(settings.TELEGRAM_GROUP_ENABLED and settings.TELEGRAM_GROUP_ID)
+        chat_id = settings.TELEGRAM_GROUP_ID if use_group else settings.SERGIO_TELEGRAM_CHAT_ID
         if not chat_id:
             return
         topic_id = None
-        if settings.TELEGRAM_GROUP_ID:
+        if use_group:
             topic_id = await self.ensure_customer_topic(db, customer, hint=booking.destination or "Consulta")
 
         price_ref = format_ars(booking.estimated_price, booking.currency)
@@ -215,11 +226,12 @@ class TelegramService:
         """Paso 2: El pasajero confirmó el presupuesto; vuelve a Sergio para elegir/confirmar chofer y despachar."""
         if not self.configured:
             return
-        chat_id = settings.TELEGRAM_GROUP_ID or settings.SERGIO_TELEGRAM_CHAT_ID
+        use_group = bool(settings.TELEGRAM_GROUP_ENABLED and settings.TELEGRAM_GROUP_ID)
+        chat_id = settings.TELEGRAM_GROUP_ID if use_group else settings.SERGIO_TELEGRAM_CHAT_ID
         if not chat_id:
             return
         topic_id = None
-        if settings.TELEGRAM_GROUP_ID:
+        if use_group:
             topic_id = await self.ensure_customer_topic(db, customer, hint=booking.destination or "Confirmado")
 
         price_ref = format_ars(booking.estimated_price, booking.currency)
@@ -309,21 +321,23 @@ class TelegramService:
         return res is not None
 
     async def send_driver_active_controls(self, driver: Driver, booking: Booking, customer: Customer) -> bool:
-        """Controles rápidos del chofer tras aceptar el viaje (En camino / Finalizado)."""
+        """Controles rápidos del chofer tras aceptar el viaje (4 etapas de movilización)."""
         if not self.configured or not driver.telegram_chat_id:
             return False
         text = (
             f"✅ ¡Confirmado! Quedaste asignado al traslado #{booking.id} "
             f"({booking.pickup_address} → {booking.destination} · {booking.pickup_datetime}).\n"
-            "Cuando salgas o termines el viaje, tocá el botón correspondiente:"
+            "Reportá cada etapa tocando un botón o escribiendo (1/EN CAMINO, 2/EN PUERTA, 3/A BORDO, 4/FINALICE):"
         )
         markup = {
             "inline_keyboard": [
                 [
-                    {"text": "📍 Ya estoy en camino / en puerta", "callback_data": f"driver_onway:{booking.id}:{driver.id}"},
+                    {"text": "🚗 1 · En camino", "callback_data": f"driver_stage:{booking.id}:{driver.id}:en_camino"},
+                    {"text": "📍 2 · En puerta", "callback_data": f"driver_stage:{booking.id}:{driver.id}:en_puerta"},
                 ],
                 [
-                    {"text": "🏁 Traslado finalizado", "callback_data": f"driver_finish:{booking.id}:{driver.id}"},
+                    {"text": "🛫 3 · Pasajero a bordo", "callback_data": f"driver_stage:{booking.id}:{driver.id}:pasajero_a_bordo"},
+                    {"text": "🏁 4 · Finalizado", "callback_data": f"driver_stage:{booking.id}:{driver.id}:finalizado"},
                 ],
             ]
         }
@@ -333,7 +347,7 @@ class TelegramService:
     async def send_sergio_alert(self, text: str, wa_me_url: str | None = None) -> None:
         if not self.configured:
             return
-        chat_id = settings.SERGIO_TELEGRAM_CHAT_ID or settings.TELEGRAM_GROUP_ID
+        chat_id = settings.SERGIO_TELEGRAM_CHAT_ID or (settings.TELEGRAM_GROUP_ID if settings.TELEGRAM_GROUP_ENABLED else "")
         if not chat_id:
             return
         markup = None
@@ -391,6 +405,8 @@ class TelegramService:
             return
         if msg.get("from", {}).get("is_bot"):
             return
+        if not settings.CENTRAL_ENABLED:
+            return
 
         chat = msg.get("chat") or {}
         ctype = chat.get("type", "")
@@ -430,24 +446,46 @@ class TelegramService:
                 )
                 return
 
-        # Auto-discover private DM chat with Sergio
+        # Mensajes privados (DM) en Telegram
         if ctype == "private" and chat_id:
-            if settings.SERGIO_TELEGRAM_CHAT_ID != chat_id or text.lower().startswith("/start"):
-                # Don't overwrite Sergio's chat ID if already set and a driver presses /start
-                if not settings.SERGIO_TELEGRAM_CHAT_ID or settings.SERGIO_TELEGRAM_CHAT_ID == chat_id:
-                    settings.SERGIO_TELEGRAM_CHAT_ID = chat_id
-                    _persist_env_var("SERGIO_TELEGRAM_CHAT_ID", chat_id)
-                    logger.info("SERGIO_TELEGRAM_CHAT_ID auto-vinculado: %s", chat_id)
-                    await self.send_text(
-                        chat_id,
-                        "✅ ¡Chat de Sergio vinculado a Monit Tour Central Operativa 24/7!\n"
-                        "• Acá vas a recibir alertas de reservas, confirmaciones de choferes, vuelos y el resumen semanal.",
-                    )
-                else:
-                    await self.send_text(
-                        chat_id,
-                        f"✅ ¡Hola! Tu Chat ID de Telegram para recibir fichas de chofer en Monit Tour es: {chat_id}",
-                    )
+            sender_info = msg.get("from") or {}
+            sender_name = " ".join(x for x in (sender_info.get("first_name"), sender_info.get("last_name")) if x).strip() or sender_info.get("username")
+            # Auto-vinculación de chofer en 1 toque: /start chofer_<id>
+            m_link = re.match(r"^/start\s+(?:chofer|drv)_(\d+)\b", text.strip(), re.I)
+            if m_link and self._on_driver_link:
+                drv_id = int(m_link.group(1))
+                reply_msg = await self._on_driver_link(drv_id, chat_id, sender_name)
+                await self.send_text(chat_id, reply_msg)
+                return
+            if text.lower().startswith("/id"):
+                await self.send_text(chat_id, f"Tu Chat ID de Telegram es: {chat_id}")
+                return
+            # Prioridad 1: chofer activo respondiendo sobre un traslado pendiente o en curso
+            if self._on_driver_message and text and not text.startswith("/"):
+                handled = await self._on_driver_message(chat_id, text)
+                if handled:
+                    return
+            if not settings.SERGIO_TELEGRAM_CHAT_ID and text.lower().startswith("/start"):
+                settings.SERGIO_TELEGRAM_CHAT_ID = chat_id
+                _persist_env_var("SERGIO_TELEGRAM_CHAT_ID", chat_id)
+                logger.info("SERGIO_TELEGRAM_CHAT_ID auto-vinculado: %s", chat_id)
+                await self.send_text(chat_id, f"✅ Chat de administrador vinculado (ID: {chat_id}).")
+                return
+            if settings.SERGIO_TELEGRAM_CHAT_ID == chat_id:
+                if text.lower().startswith("/start"):
+                    await self.send_text(chat_id, f"✅ Monit Tour conectado (Chat ID: {chat_id}).")
+                return
+            # Si la bandeja de entrada incluye Telegram, enrutar como cliente entrante
+            if settings.INBOUND_CHANNEL in {"telegram", "ambos"} and self._on_client_message and text:
+                if text.lower().startswith("/start"):
+                    text = "Hola"
+                await self._on_client_message(chat_id, sender_name, text)
+                return
+            if text.lower().startswith("/start"):
+                await self.send_text(
+                    chat_id,
+                    f"✅ ¡Hola! Tu Chat ID de Telegram para recibir fichas de chofer en Monit Tour es: {chat_id}",
+                )
             return
 
         if ctype in {"group", "supergroup"} and chat_id:

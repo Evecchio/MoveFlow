@@ -33,11 +33,12 @@ from sqlalchemy.orm import Session, joinedload
 
 from backend.config import normalize_phone, settings
 from backend.database import SessionLocal, get_db
-from backend.models import Booking, Customer, Driver, Message, PricingRule, User
-from backend.seed import init_db_and_seed, verify_password
-from backend.services.ai_orchestrator import process_customer_turn
+from backend.models import AppSetting, Booking, Customer, Driver, Message, PricingRule, PushSubscription, User
+from backend.seed import hash_password, init_db_and_seed, verify_password
+from backend.services.ai_orchestrator import LAST_AI_DIAGNOSTIC, process_customer_turn, test_llm_connection
 from backend.services.driver_recommender import recommend_driver
 from backend.services.pricing_engine import format_ars
+from backend.services.push_service import fire_push_async, get_vapid_public_key, save_subscription, send_push_to_all
 from backend.services.scheduler import (
     build_weekly_metrics,
     send_weekly_summary,
@@ -219,11 +220,21 @@ def serialize_booking(b: Booking, db: Session | None = None) -> dict[str, Any]:
         "approved_by_sergio": b.approved_by_sergio,
         "driver_id": b.driver_id,
         "driver_name": drv.name if drv else None,
+        "driver_phone": drv.phone if drv else None,
         "driver_vehicle_model": drv.vehicle_model if drv else None,
         "driver_license_plate": drv.license_plate if drv else None,
         "driver_recommendation": rec,
         "dispatched_at": b.dispatched_at.isoformat() if b.dispatched_at else None,
         "driver_accepted_at": b.driver_accepted_at.isoformat() if b.driver_accepted_at else None,
+        "driver_progress": b.driver_progress,
+        "en_camino_at": b.en_camino_at.isoformat() if b.en_camino_at else None,
+        "arrived_pickup_at": b.arrived_pickup_at.isoformat() if b.arrived_pickup_at else None,
+        "on_board_at": b.on_board_at.isoformat() if b.on_board_at else None,
+        "completed_at": b.completed_at.isoformat() if b.completed_at else None,
+        "driver_wa_me_url": build_wa_me_link(
+            drv.phone if drv else None,
+            f"🚘 Traslado Monit Tour #{b.id}: {b.pickup_address or 'Origen'} → {b.destination or 'Destino'} ({b.pickup_datetime or 'A coordinar'}). Respondé ACEPTO para confirmar.",
+        ),
         "driver_timeout_alerted": b.driver_timeout_alerted,
         "confirmed_24h": b.confirmed_24h,
         "confirmed_3h": b.confirmed_3h,
@@ -254,16 +265,44 @@ def serialize_pricing(r: PricingRule) -> dict[str, Any]:
 
 
 def serialize_driver(d: Driver) -> dict[str, Any]:
+    bot_user = telegram_service.status().get("bot_username")
+    tg_link = f"https://t.me/{bot_user}?start=chofer_{d.id}" if bot_user else None
     return {
         "id": d.id,
         "name": d.name,
         "phone": d.phone,
         "telegram_chat_id": d.telegram_chat_id,
+        "telegram_link_url": tg_link,
+        "preferred_channel": getattr(d, "preferred_channel", None) or "default",
         "vehicle_type": d.vehicle_type,
         "vehicle_model": d.vehicle_model,
         "license_plate": d.license_plate,
         "active": d.active,
     }
+
+
+def _resolve_driver_channel(driver: Driver) -> str:
+    pref = (getattr(driver, "preferred_channel", None) or "default").strip().lower()
+    if pref in {"whatsapp", "telegram", "whatsapp_y_telegram"}:
+        return pref
+    return (settings.DRIVER_DISPATCH_CHANNEL or "whatsapp").strip().lower()
+
+
+def _owner_wants_telegram() -> bool:
+    ch = (settings.OWNER_NOTIFY_CHANNEL or "whatsapp_y_telegram").strip().lower()
+    return ch in {"telegram", "whatsapp_y_telegram"}
+
+
+def _owner_wants_whatsapp() -> bool:
+    ch = (settings.OWNER_NOTIFY_CHANNEL or "whatsapp_y_telegram").strip().lower()
+    return ch in {"whatsapp", "whatsapp_y_telegram"}
+
+
+async def _send_owner_whatsapp(text: str) -> bool:
+    if not _owner_wants_whatsapp() or not settings.SERGIO_PHONE:
+        return False
+    res = await send_whatsapp_message(settings.SERGIO_PHONE, text, bypass_allowlist=True)
+    return bool(res.get("ok"))
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +331,8 @@ async def deliver_outbound(
 
     if customer.channel == "whatsapp" and customer.phone:
         await send_whatsapp_message(customer.phone, text)
+    elif customer.channel == "telegram" and customer.phone:
+        await telegram_service.send_text(str(customer.phone), text)
 
     if mirror_to_telegram:
         await telegram_service.mirror_message(db, customer, sender, text)
@@ -392,16 +433,25 @@ async def execute_driver_dispatch(
         f"• Mascota: {'Sí' if booking.pet else 'No'} · Isofix: {'Sí' if booking.isofix else 'No'}\n"
         f"• Vuelo: {booking.flight_number or 'N/A'} ({booking.flight_status or 'en horario'})\n"
         f"• Vehículo: {_format_driver_vehicle(driver, booking, 'es')}\n"
-        f"• Tarifa del viaje: {price_str}{extra_note_es}"
+        f"• Tarifa del viaje: {price_str}{extra_note_es}\n\n"
+        "Respondé *ACEPTO* para tomar el viaje o *RECHAZO* si no podés."
     )
 
-    tg_sent = await telegram_service.send_driver_dispatch(driver, booking, customer, note=note)
+    ch = _resolve_driver_channel(driver)
+    tg_sent = False
+    if ch in {"telegram", "whatsapp_y_telegram"}:
+        tg_sent = await telegram_service.send_driver_dispatch(driver, booking, customer, note=note)
     wa_res = {"ok": False}
-    if driver.phone:
-        wa_res = await send_whatsapp_message(driver.phone, ficha_chofer)
+    if driver.phone and ch in {"whatsapp", "whatsapp_y_telegram"}:
+        wa_res = await send_whatsapp_message(driver.phone, ficha_chofer, bypass_allowlist=True)
 
     booking.dispatched_at = datetime.now(timezone.utc)
     booking.driver_accepted_at = None
+    booking.driver_progress = None
+    booking.en_camino_at = None
+    booking.arrived_pickup_at = None
+    booking.on_board_at = None
+    booking.completed_at = None
     booking.driver_timeout_alerted = False
     booking.status = "esperando_chofer"
     db.commit()
@@ -443,6 +493,7 @@ async def handle_driver_accept(db: Session, booking: Booking, driver_id: int | N
     driver = booking.driver
     customer = booking.customer
     booking.driver_accepted_at = datetime.now(timezone.utc)
+    booking.driver_progress = "asignado"
     booking.status = "en_curso"
     db.commit()
 
@@ -492,8 +543,28 @@ async def handle_driver_accept(db: Session, booking: Booking, driver_id: int | N
         f"• {driver.name} aceptó hacer el traslado ({booking.pickup_address} → {booking.destination} · {booking.pickup_datetime}).\n"
         f"• Ya enviamos los datos del chofer al pasajero ({customer.name or customer.phone or 'Web'})."
     )
+    drv_ch = _resolve_driver_channel(driver)
     await telegram_service.mirror_message(db, customer, "sergio", aviso_sergio)
-    await telegram_service.send_driver_active_controls(driver, booking, customer)
+    if drv_ch in {"telegram", "whatsapp_y_telegram"}:
+        await telegram_service.send_driver_active_controls(driver, booking, customer)
+
+    if driver.phone and drv_ch in {"whatsapp", "whatsapp_y_telegram"}:
+        guia_chofer = (
+            f"✅ ¡Viaje #{booking.id} confirmado a tu nombre!\n"
+            f"Ya le avisamos al pasajero. Durante el traslado podés reportar cada etapa respondiendo acá con el número o palabra:\n"
+            "• *1* o *EN CAMINO* (saliendo a buscar al pasajero)\n"
+            "• *2* o *LLEGUE* (en el punto de encuentro)\n"
+            "• *3* o *A BORDO* (pasajero a bordo, iniciando viaje)\n"
+            "• *4* o *FINALICE* (traslado completado)"
+        )
+        await send_whatsapp_message(driver.phone, guia_chofer, bypass_allowlist=True)
+
+    fire_push_async(
+        title=f"Chofer confirmado · #{booking.id}",
+        body=f"{driver.name} aceptó {booking.pickup_address or 'Origen'} → {booking.destination or 'Destino'}",
+        url="/",
+        tag=f"booking-{booking.id}",
+    )
 
     serialized = serialize_booking(booking, db)
     await ws_manager.broadcast_admin({"type": "booking_updated", "booking": serialized})
@@ -527,20 +598,33 @@ async def handle_driver_reject(db: Session, booking: Booking, driver_id: int | N
     booking.driver = None
     booking.dispatched_at = None
     booking.driver_accepted_at = None
+    booking.driver_progress = None
     booking.driver_timeout_alerted = False
     booking.status = "pendiente_despacho"
     db.commit()
 
     rec = recommend_driver(db, booking)
-    await telegram_service.send_final_dispatch_card(
-        db,
-        booking,
-        booking.customer,
-        recommendation=rec,
-        heading=f"⚠️ CHOFER RECHAZÓ EL VIAJE — {drv_name} no puede tomar la Reserva #{booking.id}. Reasigná abajo:",
+    if _owner_wants_telegram():
+        await telegram_service.send_final_dispatch_card(
+            db,
+            booking,
+            booking.customer,
+            recommendation=rec,
+            heading=f"⚠️ CHOFER RECHAZÓ EL VIAJE — {drv_name} no puede tomar la Reserva #{booking.id}. Reasigná abajo:",
+        )
+    await _send_owner_whatsapp(
+        f"⚠️ CHOFER RECHAZÓ — Reserva #{booking.id}\n"
+        f"{drv_name} no puede tomar el traslado ({booking.pickup_address or 'Origen'} → {booking.destination or 'Destino'}).\n"
+        f"Ingresá a la App Monit Tour para reasignar otro chofer."
     )
 
     serialized = serialize_booking(booking, db)
+    fire_push_async(
+        title=f"⚠️ {drv_name} rechazó #{booking.id}",
+        body="Tocá para reasignar otro chofer ahora.",
+        url="/",
+        tag=f"booking-{booking.id}",
+    )
     await ws_manager.broadcast_admin({"type": "booking_updated", "booking": serialized})
     await ws_manager.broadcast_admin(
         {
@@ -554,34 +638,129 @@ async def handle_driver_reject(db: Session, booking: Booking, driver_id: int | N
     return {"ok": True, "booking": serialized}
 
 
-async def handle_driver_onway(db: Session, booking: Booking, driver_id: int | None = None) -> dict[str, Any]:
+async def handle_driver_progress(
+    db: Session,
+    booking: Booking,
+    stage: str,
+    driver_id: int | None = None,
+    notify_driver_wa: bool = False,
+    notify_driver_tg: bool = False,
+) -> dict[str, Any]:
+    """Actualiza o corrige/retrocede las etapas de movilización del chofer durante un traslado."""
+    order = ["asignado", "en_camino", "en_puerta", "pasajero_a_bordo", "finalizado"]
+    if stage not in order:
+        raise HTTPException(status_code=400, detail=f"Etapa inválida: {stage}")
+
     drv = db.query(Driver).filter(Driver.id == driver_id).first() if driver_id else booking.driver
     drv_name = drv.name if drv else "Tu chofer"
-    veh = _format_driver_vehicle(drv, booking, booking.customer.language or "es") if drv else ""
-    msg = (
-        f"📍 ¡Aviso de Monit Tour (#{booking.id})!\n"
-        f"{drv_name} ({veh}) ya está en camino / en el punto de encuentro."
+    now = datetime.now(timezone.utc)
+
+    prev_stage = booking.driver_progress or ("finalizado" if booking.status == "finalizada" else "asignado")
+    prev_idx = order.index(prev_stage) if prev_stage in order else 0
+    new_idx = order.index(stage)
+    is_rollback = (new_idx < prev_idx) or (booking.status == "finalizada" and stage != "finalizado")
+
+    booking.driver_progress = stage
+    if stage != "finalizado":
+        booking.status = "en_curso"
+        booking.completed_at = None
+    if new_idx < order.index("pasajero_a_bordo"):
+        booking.on_board_at = None
+    if new_idx < order.index("en_puerta"):
+        booking.arrived_pickup_at = None
+    if new_idx < order.index("en_camino"):
+        booking.en_camino_at = None
+
+    cust_msg = None
+    push_title = ""
+    push_body = f"{drv_name} · #{booking.id} ({booking.pickup_address or 'Origen'} → {booking.destination or 'Destino'})"
+    driver_ack = ""
+
+    if stage == "asignado":
+        push_title = f"↩️ Etapa corregida: Aceptado · #{booking.id}"
+        driver_ack = f"↩️ Etapa corregida a *Aceptado* (Reserva #{booking.id}). Actualizado en la App."
+    elif stage == "en_camino":
+        if not booking.en_camino_at:
+            booking.en_camino_at = now
+        veh = _format_driver_vehicle(drv, booking, booking.customer.language or "es") if drv else ""
+        if not is_rollback:
+            cust_msg = (
+                f"🚗 ¡Tu chofer ya está en camino! (Reserva #{booking.id})\n"
+                f"• Chofer: {drv_name}{f' ({veh})' if veh else ''}\n"
+                "Te avisaremos apenas llegue al punto de encuentro."
+            )
+        push_title = f"{'↩️ Corregido: ' if is_rollback else '🚗 '}Chofer en camino · #{booking.id}"
+        driver_ack = (
+            f"↩️ Etapa corregida a *En camino* (Reserva #{booking.id}). Actualizado en la App."
+            if is_rollback
+            else f"👍 Registrado: *En camino* (Reserva #{booking.id}). Ya le avisamos a Sergio y al pasajero."
+        )
+    elif stage == "en_puerta":
+        if not booking.arrived_pickup_at:
+            booking.arrived_pickup_at = now
+        veh = _format_driver_vehicle(drv, booking, booking.customer.language or "es") if drv else ""
+        if not is_rollback:
+            cust_msg = (
+                f"📍 ¡Tu chofer ya llegó al punto de encuentro! (Reserva #{booking.id})\n"
+                f"• {drv_name}{f' ({veh})' if veh else ''} te está esperando."
+            )
+        push_title = f"{'↩️ Corregido: ' if is_rollback else '📍 '}Chofer en puerta · #{booking.id}"
+        driver_ack = (
+            f"↩️ Etapa corregida a *En puerta* (Reserva #{booking.id}). Actualizado en la App."
+            if is_rollback
+            else f"👍 Registrado: *En puerta* (Reserva #{booking.id}). Ya le avisamos a Sergio y al pasajero."
+        )
+    elif stage == "pasajero_a_bordo":
+        if not booking.on_board_at:
+            booking.on_board_at = now
+        push_title = f"{'↩️ Corregido: ' if is_rollback else '🛫 '}Pasajero a bordo · #{booking.id}"
+        driver_ack = (
+            f"↩️ Etapa corregida a *Pasajero a bordo* (Reserva #{booking.id}). Actualizado en la App."
+            if is_rollback
+            else f"👍 Registrado: *Pasajero a bordo* (Reserva #{booking.id}). ¡Buen viaje!"
+        )
+    elif stage == "finalizado":
+        booking.completed_at = now
+        booking.status = "finalizada"
+        push_title = f"✅ Traslado finalizado · #{booking.id}"
+        driver_ack = f"✅ ¡Gracias! Traslado #{booking.id} marcado como *Finalizado*."
+
+    db.commit()
+
+    if cust_msg:
+        await deliver_outbound(db, booking.customer, cust_msg, sender="bot", mirror_to_telegram=False)
+
+    await telegram_service.mirror_message(db, booking.customer, "sergio", f"{push_title} — {push_body}")
+    fire_push_async(title=push_title, body=push_body, url="/", tag=f"booking-{booking.id}")
+
+    if notify_driver_wa and drv and drv.phone and driver_ack:
+        await send_whatsapp_message(drv.phone, driver_ack, bypass_allowlist=True)
+    if notify_driver_tg and drv and drv.telegram_chat_id and driver_ack:
+        await telegram_service.send_text(drv.telegram_chat_id, driver_ack.replace("*", ""))
+
+    if stage == "finalizado":
+        await trigger_rating_request(db, booking)
+
+    serialized = serialize_booking(booking, db)
+    await ws_manager.broadcast_admin({"type": "booking_updated", "booking": serialized})
+    await ws_manager.broadcast_admin(
+        {
+            "type": "alert",
+            "level": "ok",
+            "title": push_title,
+            "detail": push_body,
+            "booking_id": booking.id,
+        }
     )
-    await deliver_outbound(db, booking.customer, msg, sender="bot", mirror_to_telegram=False)
-    await telegram_service.mirror_message(db, booking.customer, "sergio", f"📍 {drv_name} marcó 'En camino / En puerta' (Reserva #{booking.id}).")
-    return {"ok": True, "booking_id": booking.id}
+    return {"ok": True, "stage": stage, "booking": serialized}
+
+
+async def handle_driver_onway(db: Session, booking: Booking, driver_id: int | None = None) -> dict[str, Any]:
+    return await handle_driver_progress(db, booking, "en_camino", driver_id=driver_id)
 
 
 async def handle_driver_finish(db: Session, booking: Booking, driver_id: int | None = None) -> dict[str, Any]:
-    drv = db.query(Driver).filter(Driver.id == driver_id).first() if driver_id else booking.driver
-    drv_name = drv.name if drv else "El chofer"
-    booking.status = "finalizada"
-    db.commit()
-    await telegram_service.mirror_message(
-        db,
-        booking.customer,
-        "sergio",
-        f"🏁 Traslado #{booking.id} marcado como FINALIZADO por {drv_name}. Encuesta 1–5 enviada automáticamente al pasajero.",
-    )
-    await trigger_rating_request(db, booking)
-    serialized = serialize_booking(booking, db)
-    await ws_manager.broadcast_admin({"type": "booking_updated", "booking": serialized})
-    return {"ok": True, "booking": serialized}
+    return await handle_driver_progress(db, booking, "finalizado", driver_id=driver_id)
 
 
 # ---------------------------------------------------------------------------
@@ -677,6 +856,28 @@ async def _handle_telegram_callback(data: str, actor: str | None, chat_id: str |
             await handle_driver_reject(db, booking, driver_id=did)
             return f"Rechazo registrado para #{bid}. Avisamos a Sergio para reasignar."
 
+        if data.startswith("driver_stage:"):
+            parts = data.split(":")
+            bid = int(parts[1])
+            did = int(parts[2]) if len(parts) > 2 else None
+            stage = parts[3] if len(parts) > 3 else "en_camino"
+            booking = (
+                db.query(Booking)
+                .options(joinedload(Booking.customer), joinedload(Booking.driver))
+                .filter(Booking.id == bid)
+                .first()
+            )
+            if not booking:
+                return "Reserva no encontrada"
+            await handle_driver_progress(db, booking, stage, driver_id=did, notify_driver_tg=True)
+            labels = {
+                "en_camino": "🚗 En camino",
+                "en_puerta": "📍 En puerta",
+                "pasajero_a_bordo": "🛫 Pasajero a bordo",
+                "finalizado": "🏁 Finalizado",
+            }
+            return f"Registrado: {labels.get(stage, stage)} (#{bid})."
+
         if data.startswith("driver_onway:"):
             parts = data.split(":")
             bid = int(parts[1])
@@ -738,17 +939,196 @@ async def _handle_telegram_callback(data: str, actor: str | None, chat_id: str |
         db.close()
 
 
+def _passes_inbound_filter(db: Session, channel: str, contact_id: str, text: str, session_id: str) -> tuple[bool, str]:
+    """Aplica el interruptor general de la Central, el canal de bandeja y el filtro opcional."""
+    if not settings.CENTRAL_ENABLED:
+        return False, "central_disabled"
+    inb = (settings.INBOUND_CHANNEL or "whatsapp").strip().lower()
+    if channel == "whatsapp" and inb not in {"whatsapp", "ambos"}:
+        return False, "channel_disabled"
+    if channel == "telegram" and inb not in {"telegram", "ambos"}:
+        return False, "channel_disabled"
+
+    mode = (settings.INBOUND_FILTER_MODE or "todos").strip().lower()
+    if mode == "todos":
+        return True, "ok"
+
+    clean_contact = normalize_phone(contact_id) or str(contact_id).strip()
+    allowed_raw = [x.strip() for x in (settings.INBOUND_ALLOWED_CONTACTS or "").replace("\n", ",").split(",") if x.strip()]
+    allowed_clean = {normalize_phone(x) or x for x in allowed_raw}
+    in_allowed = bool(clean_contact and any(
+        clean_contact == a or (len(clean_contact) >= 10 and len(a) >= 10 and clean_contact[-10:] == a[-10:])
+        for a in allowed_clean
+    ))
+
+    if mode == "solo_prueba":
+        return (True, "ok") if in_allowed else (False, "not_in_test_list")
+
+    if mode == "palabras_clave":
+        # Si ya tiene una consulta o reserva abierta, continúa la conversación sin exigir palabra clave otra vez
+        existing = db.query(Customer).filter(Customer.session_id == session_id).first()
+        if existing:
+            open_b = (
+                db.query(Booking)
+                .filter(
+                    Booking.customer_id == existing.id,
+                    Booking.status.in_(["nueva_consulta", "esperando_aprobacion", "presupuesto_enviado", "pendiente_despacho", "esperando_chofer", "en_curso"]),
+                )
+                .first()
+            )
+            if open_b or existing.awaiting_rating_booking_id:
+                return True, "active_conversation"
+        kws = [k.strip().lower() for k in (settings.INBOUND_FILTER_KEYWORDS or "").split(",") if k.strip()]
+        if not kws:
+            return True, "ok"
+        low = (text or "").lower()
+        if any(kw in low for kw in kws):
+            return True, "keyword_match"
+        return False, "keyword_mismatch"
+
+    return True, "ok"
+
+
+async def _handle_telegram_driver_link(driver_id: int, chat_id: str, sender_name: str | None) -> str:
+    """Vincula automáticamente el Telegram Chat ID de un chofer cuando abre https://t.me/<bot>?start=chofer_<id>."""
+    db = SessionLocal()
+    try:
+        drv = db.query(Driver).filter(Driver.id == driver_id).first()
+        if not drv:
+            return "⚠️ No encontramos ese chofer en Monit Tour. Pedile al administrador un enlace actualizado."
+        drv.telegram_chat_id = str(chat_id)
+        db.commit()
+        db.refresh(drv)
+        await ws_manager.broadcast_admin({"type": "drivers_updated", "driver": serialize_driver(drv)})
+        await ws_manager.broadcast_admin(
+            {
+                "type": "alert",
+                "level": "ok",
+                "title": f"Telegram vinculado — {drv.name}",
+                "detail": f"Ya puede recibir viajes y reportar etapas por Telegram.",
+            }
+        )
+        return (
+            f"✅ ¡Listo, {drv.name}! Tu Telegram quedó vinculado automáticamente a Monit Tour.\n"
+            "Acá vas a recibir tus fichas de viaje y vas a poder confirmar y reportar cada etapa en 1 toque."
+        )
+    finally:
+        db.close()
+
+
+async def _handle_telegram_driver_message(chat_id: str, text: str) -> bool:
+    """Detecta respuestas escritas de choferes activos desde Telegram (mismos comandos que WhatsApp)."""
+    db = SessionLocal()
+    try:
+        driver = (
+            db.query(Driver)
+            .filter(Driver.telegram_chat_id == str(chat_id), Driver.active.is_(True))
+            .first()
+        )
+        if not driver:
+            return False
+
+        pending_booking = (
+            db.query(Booking)
+            .options(joinedload(Booking.customer), joinedload(Booking.driver))
+            .filter(Booking.driver_id == driver.id, Booking.status == "esperando_chofer")
+            .order_by(Booking.id.desc())
+            .first()
+        )
+        active_booking = (
+            db.query(Booking)
+            .options(joinedload(Booking.customer), joinedload(Booking.driver))
+            .filter(Booking.driver_id == driver.id, Booking.status == "en_curso")
+            .order_by(Booking.id.desc())
+            .first()
+        )
+        recent_finished = None
+        if not active_booking:
+            cand = (
+                db.query(Booking)
+                .options(joinedload(Booking.customer), joinedload(Booking.driver))
+                .filter(Booking.driver_id == driver.id, Booking.status == "finalizada")
+                .order_by(Booking.id.desc())
+                .first()
+            )
+            if cand and cand.completed_at:
+                ts = cand.completed_at if cand.completed_at.tzinfo else cand.completed_at.replace(tzinfo=timezone.utc)
+                if (datetime.now(timezone.utc) - ts).total_seconds() <= 7200:
+                    recent_finished = cand
+        if not pending_booking and not active_booking and not recent_finished:
+            return False
+
+        cmd = _parse_driver_command(text)
+        if pending_booking and cmd == "accept":
+            await handle_driver_accept(db, pending_booking, driver_id=driver.id)
+            return True
+        if pending_booking and cmd == "reject":
+            await handle_driver_reject(db, pending_booking, driver_id=driver.id)
+            await telegram_service.send_text(str(chat_id), f"👍 Entendido {driver.name}, liberamos la Reserva #{pending_booking.id} y avisamos a Sergio.")
+            return True
+        target_active = active_booking or recent_finished
+        if target_active and cmd in {"asignado", "en_camino", "en_puerta", "pasajero_a_bordo", "finalizado"}:
+            await handle_driver_progress(db, target_active, cmd, driver_id=driver.id, notify_driver_tg=True)
+            return True
+
+        if pending_booking:
+            await telegram_service.send_text(
+                str(chat_id),
+                f"Tenés la Reserva #{pending_booking.id} pendiente. Respondé ACEPTO para tomarla o RECHAZO si no podés.",
+            )
+            return True
+        if active_booking:
+            await telegram_service.send_text(
+                str(chat_id),
+                f"Reserva #{active_booking.id} en curso. Respondé 1 (En camino), 2 (En puerta), 3 (A bordo) o 4 (Finalizado).",
+            )
+            return True
+        return False
+    finally:
+        db.close()
+
+
+async def _handle_telegram_client_message(chat_id: str, name: str | None, text: str) -> None:
+    db = SessionLocal()
+    try:
+        # Ignorar si es un chofer registrado (los choferes usan botones inline)
+        drv = db.query(Driver).filter(Driver.telegram_chat_id == str(chat_id), Driver.active.is_(True)).first()
+        if drv:
+            return
+        sid = f"tg_{chat_id}"
+        allowed, reason = _passes_inbound_filter(db, "telegram", str(chat_id), text, sid)
+        if not allowed:
+            logger.info("Mensaje Telegram ignorado (%s): chat_id=%s", reason, chat_id)
+            return
+        await _handle_passenger_inbound(
+            db=db,
+            session_id=sid,
+            channel="telegram",
+            content=text,
+            name=name,
+            phone=str(chat_id),
+        )
+    finally:
+        db.close()
+
+
 # ---------------------------------------------------------------------------
 # FastAPI App Lifespan
 # ---------------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db_and_seed()
-    set_delivery_handler(lambda db, cust, txt, snd: deliver_outbound(db, cust, txt, sender=snd))
+    set_delivery_handler(
+        lambda db, cust, txt, snd: deliver_outbound(db, cust, txt, sender=snd),
+        admin_broadcast=ws_manager.broadcast_admin,
+    )
     telegram_service.set_handlers(
         _handle_telegram_topic_reply,
         _handle_telegram_callback,
         _handle_telegram_price_edit,
+        _handle_telegram_client_message,
+        _handle_telegram_driver_message,
+        _handle_telegram_driver_link,
     )
     await telegram_service.start_polling()
     start_scheduler()
@@ -825,6 +1205,7 @@ class DriverCreate(BaseModel):
     name: str
     phone: str | None = None
     telegram_chat_id: str | None = None
+    preferred_channel: str = "default"
     vehicle_type: str = "auto"
     vehicle_model: str | None = None
     license_plate: str | None = None
@@ -835,6 +1216,7 @@ class DriverPatch(BaseModel):
     name: str | None = None
     phone: str | None = None
     telegram_chat_id: str | None = None
+    preferred_channel: str | None = None
     vehicle_type: str | None = None
     vehicle_model: str | None = None
     license_plate: str | None = None
@@ -842,8 +1224,46 @@ class DriverPatch(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
-    require_sergio_preapproval_all: bool
+    central_enabled: bool | None = None
+    require_sergio_preapproval_all: bool | None = None
     driver_accept_timeout_minutes: int | None = None
+    company_name: str | None = None
+    sergio_phone: str | None = None
+    sergio_telegram_chat_id: str | None = None
+    owner_notify_channel: str | None = None
+    inbound_channel: str | None = None
+    inbound_filter_mode: str | None = None
+    inbound_filter_keywords: str | None = None
+    inbound_allowed_contacts: str | None = None
+    telegram_group_enabled: bool | None = None
+    telegram_group_id: str | None = None
+    ai_auto_reply_enabled: bool | None = None
+    gemini_model: str | None = None
+    gemini_api_key: str | None = None
+    driver_dispatch_channel: str | None = None
+    special_trip_km_threshold: int | None = None
+    night_surcharge_start: int | None = None
+    night_surcharge_end: int | None = None
+    google_reviews_url: str | None = None
+
+
+class AiTestRequest(BaseModel):
+    sample_text: str | None = None
+
+
+class DriverProgressRequest(BaseModel):
+    stage: str  # en_camino | en_puerta | pasajero_a_bordo | finalizado
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class PushSubscribeRequest(BaseModel):
+    endpoint: str
+    keys: dict[str, str]
+    user_agent: str | None = None
 
 
 class ManualReplyRequest(BaseModel):
@@ -923,12 +1343,30 @@ async def _handle_passenger_inbound(
     )
     await telegram_service.mirror_message(db, customer, "client", display_in)
 
-    if customer.ai_paused:
+    if not settings.AI_AUTO_REPLY_ENABLED or customer.ai_paused:
+        reason = "global" if not settings.AI_AUTO_REPLY_ENABLED else "customer"
+        who = customer.name or (f"+{customer.phone}" if customer.phone else f"Visitante {customer.session_id[:6]}")
+        fire_push_async(
+            title=f"💬 Mensaje de {who} (IA pausada)",
+            body=display_in[:140],
+            url="/",
+            tag=f"chat-{customer.id}",
+        )
+        manual_alert = (
+            f"💬 MENSAJE DE CLIENTE (IA pausada — modo manual)\n"
+            f"• Cliente: {who}\n"
+            f"• Mensaje: {display_in[:260]}\n"
+            "Respondé desde la App Monit Tour (Chats en Vivo)."
+        )
+        if _owner_wants_telegram():
+            await telegram_service.send_sergio_alert(manual_alert)
+        await _send_owner_whatsapp(manual_alert)
         return {
             "ok": True,
             "session_id": customer.session_id,
             "customer_id": customer.id,
             "ai_paused": True,
+            "ai_paused_reason": reason,
             "reply": None,
             "booking": None,
         }
@@ -948,8 +1386,18 @@ async def _handle_passenger_inbound(
 
     if result.get("needs_approval_alert"):
         rec = recommend_driver(db, booking)
-        await telegram_service.send_approval_card(db, booking, customer, recommendation=rec)
+        if _owner_wants_telegram():
+            await telegram_service.send_approval_card(db, booking, customer, recommendation=rec)
         rec_name = rec["recommended"]["name"] if rec.get("recommended") else "Sin chofer"
+        await _send_owner_whatsapp(
+            f"🟡 PASO 1 — 1ª APROBACIÓN (Reserva #{booking.id})\n"
+            f"• Pasajero: {customer.name or customer.phone or customer.session_id[:8]}\n"
+            f"• Recorrido: {booking.pickup_address or 'Origen'} → {booking.destination or 'Destino'}\n"
+            f"• Fecha/Hora: {booking.pickup_datetime or 'A confirmar'}\n"
+            f"• Tarifa sugerida: {format_ars(booking.estimated_price, booking.currency)}\n"
+            f"• Chofer sugerido: {rec_name}\n"
+            "Abrí la App Monit Tour para aprobar o ajustar el importe."
+        )
         await ws_manager.broadcast_admin(
             {
                 "type": "alert",
@@ -962,8 +1410,17 @@ async def _handle_passenger_inbound(
 
     if result.get("just_confirmed"):
         rec = recommend_driver(db, booking)
-        await telegram_service.send_final_dispatch_card(db, booking, customer, recommendation=rec)
+        if _owner_wants_telegram():
+            await telegram_service.send_final_dispatch_card(db, booking, customer, recommendation=rec)
         rec_name = rec["recommended"]["name"] if rec.get("recommended") else "Sin chofer"
+        await _send_owner_whatsapp(
+            f"🟢 PASO 2 — PASAJERO CONFIRMÓ (Reserva #{booking.id})\n"
+            f"• Pasajero: {customer.name or customer.phone or customer.session_id[:8]}\n"
+            f"• Recorrido: {booking.pickup_address or 'Origen'} → {booking.destination or 'Destino'}\n"
+            f"• Tarifa aceptada: {format_ars(booking.estimated_price, booking.currency)}\n"
+            f"• Chofer recomendado: {rec_name}\n"
+            "Abrí la App Monit Tour para confirmar y despachar al chofer."
+        )
         await ws_manager.broadcast_admin(
             {
                 "type": "alert",
@@ -981,7 +1438,9 @@ async def _handle_passenger_inbound(
             f"Recorrido: {booking.pickup_address} → {booking.destination}\n"
             "No se notificó a ningún chofer."
         )
-        await telegram_service.send_sergio_alert(cancel_alert)
+        if _owner_wants_telegram():
+            await telegram_service.send_sergio_alert(cancel_alert)
+        await _send_owner_whatsapp(cancel_alert)
         await ws_manager.broadcast_admin(
             {
                 "type": "alert",
@@ -1001,7 +1460,9 @@ async def _handle_passenger_inbound(
             f"Comentario: {lr['comment']}\n"
             "No se envió el enlace a Google Reviews."
         )
-        await telegram_service.send_sergio_alert(alert_txt, wa_me_url=build_wa_me_link(customer.phone, "Hola! Soy Sergio de Monit Tour..."))
+        if _owner_wants_telegram():
+            await telegram_service.send_sergio_alert(alert_txt, wa_me_url=build_wa_me_link(customer.phone, "Hola! Soy Sergio de Monit Tour..."))
+        await _send_owner_whatsapp(alert_txt)
         await ws_manager.broadcast_admin(
             {
                 "type": "alert",
@@ -1012,6 +1473,21 @@ async def _handle_passenger_inbound(
             }
         )
 
+    if booking and booking.status == "esperando_aprobacion":
+        fire_push_async(
+            title=f"Nueva consulta · #{booking.id}",
+            body=f"{booking.pickup_address or 'Origen'} → {booking.destination or 'Destino'} ({format_ars(booking.estimated_price, booking.currency)})",
+            url="/",
+            tag=f"booking-{booking.id}",
+        )
+    elif booking and booking.status in {"pendiente_despacho", "confirmada"} and result.get("just_confirmed"):
+        fire_push_async(
+            title=f"✅ Pasajero confirmó · #{booking.id}",
+            body=f"Listo para despachar chofer: {booking.pickup_address or 'Origen'} → {booking.destination or 'Destino'}",
+            url="/",
+            tag=f"booking-{booking.id}",
+        )
+
     return {
         "ok": True,
         "session_id": customer.session_id,
@@ -1020,6 +1496,117 @@ async def _handle_passenger_inbound(
         "reply": reply_text,
         "booking": serialized_booking,
     }
+
+
+def _find_driver_by_phone(db: Session, phone: str) -> Driver | None:
+    clean = normalize_phone(phone)
+    if not clean:
+        return None
+    tail = clean[-10:] if len(clean) >= 10 else clean
+    for drv in db.query(Driver).filter(Driver.active.is_(True)).all():
+        d_clean = normalize_phone(drv.phone)
+        if not d_clean:
+            continue
+        if d_clean == clean or (len(d_clean) >= 10 and d_clean[-10:] == tail):
+            return drv
+    return None
+
+
+def _parse_driver_command(raw_text: str) -> str | None:
+    import re
+    t = re.sub(r"[^\w\s]", "", (raw_text or "").strip().lower())
+    t = t.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+    t = " ".join(t.split())
+    if not t:
+        return None
+    if t in {"acepto", "aceptar", "si", "ok", "dale", "tomo", "confirmo", "voy"} or t.startswith("acepto"):
+        return "accept"
+    if t in {"rechazo", "rechazar", "no", "no puedo", "ocupado", "paso"} or t.startswith("rechaz"):
+        return "reject"
+    if t in {"0", "asignado", "volver", "corregir"}:
+        return "asignado"
+    if t in {"1", "en camino", "camino", "sali", "saliendo", "voy para alla"} or "en camino" in t:
+        return "en_camino"
+    if t in {"2", "llegue", "en puerta", "puerta", "estoy", "aca estoy", "esperando"} or "en puerta" in t or t.startswith("llegu"):
+        return "en_puerta"
+    if t in {"3", "a bordo", "abordo", "inicie", "inicio", "subio", "pasajero a bordo", "arrancamos"} or "a bordo" in t:
+        return "pasajero_a_bordo"
+    if t in {"4", "finalice", "finalizado", "fin", "llegamos", "termine", "terminado", "completado"} or t.startswith("finaliz"):
+        return "finalizado"
+    return None
+
+
+async def _try_handle_driver_whatsapp_inbound(db: Session, phone: str, text: str) -> dict[str, Any] | None:
+    """Detecta respuestas de choferes activos desde su WhatsApp personal (sin mezclar con pasajeros)."""
+    driver = _find_driver_by_phone(db, phone)
+    if not driver:
+        return None
+
+    cmd = _parse_driver_command(text)
+    pending_booking = (
+        db.query(Booking)
+        .options(joinedload(Booking.customer), joinedload(Booking.driver))
+        .filter(Booking.driver_id == driver.id, Booking.status == "esperando_chofer")
+        .order_by(Booking.id.desc())
+        .first()
+    )
+    active_booking = (
+        db.query(Booking)
+        .options(joinedload(Booking.customer), joinedload(Booking.driver))
+        .filter(Booking.driver_id == driver.id, Booking.status == "en_curso")
+        .order_by(Booking.id.desc())
+        .first()
+    )
+    recent_finished = None
+    if not active_booking:
+        cand = (
+            db.query(Booking)
+            .options(joinedload(Booking.customer), joinedload(Booking.driver))
+            .filter(Booking.driver_id == driver.id, Booking.status == "finalizada")
+            .order_by(Booking.id.desc())
+            .first()
+        )
+        if cand and cand.completed_at:
+            ts = cand.completed_at if cand.completed_at.tzinfo else cand.completed_at.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - ts).total_seconds() <= 7200:
+                recent_finished = cand
+
+    if not pending_booking and not active_booking and not recent_finished:
+        return None
+
+    if pending_booking and cmd == "accept":
+        res = await handle_driver_accept(db, pending_booking, driver_id=driver.id)
+        return {"ok": True, "handled_by": "driver_whatsapp", "action": "accept", **res}
+    if pending_booking and cmd == "reject":
+        res = await handle_driver_reject(db, pending_booking, driver_id=driver.id)
+        if driver.phone:
+            await send_whatsapp_message(
+                driver.phone,
+                f"👍 Entendido {driver.name}, liberamos la Reserva #{pending_booking.id} y avisamos a Sergio.",
+                bypass_allowlist=True,
+            )
+        return {"ok": True, "handled_by": "driver_whatsapp", "action": "reject", **res}
+    target_active = active_booking or recent_finished
+    if target_active and cmd in {"asignado", "en_camino", "en_puerta", "pasajero_a_bordo", "finalizado"}:
+        res = await handle_driver_progress(db, target_active, cmd, driver_id=driver.id, notify_driver_wa=True)
+        return {"ok": True, "handled_by": "driver_whatsapp", "action": cmd, **res}
+
+    # Driver has an active/pending trip but sent an unrecognized text -> send quick help without creating a customer
+    if pending_booking and driver.phone:
+        await send_whatsapp_message(
+            driver.phone,
+            f"Tenés la Reserva #{pending_booking.id} pendiente. Respondé *ACEPTO* para tomarla o *RECHAZO* si no podés.",
+            bypass_allowlist=True,
+        )
+        return {"ok": True, "handled_by": "driver_whatsapp", "action": "help_pending", "booking_id": pending_booking.id}
+    if active_booking and driver.phone:
+        await send_whatsapp_message(
+            driver.phone,
+            f"Reserva #{active_booking.id} en curso. Respondé *1* (En camino), *2* (En puerta), *3* (A bordo) o *4* (Finalizado).",
+            bypass_allowlist=True,
+        )
+        return {"ok": True, "handled_by": "driver_whatsapp", "action": "help_active", "booking_id": active_booking.id}
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1035,13 +1622,20 @@ async def health(db: Session = Depends(get_db)):
     wa_info = await get_wa_status()
     return {
         "status": "ok" if db_ok else "degraded",
+        "central_enabled": settings.CENTRAL_ENABLED,
+        "inbound": {
+            "channel": settings.INBOUND_CHANNEL,
+            "filter_mode": settings.INBOUND_FILTER_MODE,
+        },
         "database": {
             "ok": db_ok,
             "engine": "postgresql" if settings.DATABASE_URL.startswith("postgres") else "sqlite",
         },
         "ai": {
+            "auto_reply_enabled": settings.AI_AUTO_REPLY_ENABLED,
             "mode": "gemini" if settings.GEMINI_API_KEY else "deterministic_fallback",
             "model": settings.GEMINI_MODEL if settings.GEMINI_API_KEY else "rules-es-en-pt",
+            "last_diagnostic": LAST_AI_DIAGNOSTIC,
         },
         "telegram": telegram_service.status(),
         "whatsapp_bridge": {
@@ -1121,13 +1715,24 @@ def chat_history(session_id: str, db: Session = Depends(get_db)):
 
 @app.post("/api/whatsapp/incoming")
 async def whatsapp_incoming(payload: WhatsAppIncoming, db: Session = Depends(get_db)):
+    if not settings.CENTRAL_ENABLED:
+        return {"ok": True, "ignored": True, "reason": "central_disabled"}
     phone = normalize_phone(payload.phone)
     if not phone:
         raise HTTPException(status_code=400, detail="Teléfono inválido")
+    # Prioridad 1: verificar si el remitente es un chofer activo respondiendo sobre un traslado
+    if payload.text and not payload.audio_base64:
+        driver_res = await _try_handle_driver_whatsapp_inbound(db, phone, payload.text)
+        if driver_res is not None:
+            return driver_res
+    sid = f"wa_{phone}"
+    allowed, reason = _passes_inbound_filter(db, "whatsapp", phone, payload.text or "", sid)
+    if not allowed:
+        return {"ok": True, "ignored": True, "reason": reason}
     audio_bytes = base64.b64decode(payload.audio_base64) if payload.audio_base64 else None
     return await _handle_passenger_inbound(
         db=db,
-        session_id=f"wa_{phone}",
+        session_id=sid,
         channel="whatsapp",
         content=payload.text,
         name=payload.name,
@@ -1305,28 +1910,208 @@ async def rest_driver_reject(booking_id: int, db: Session = Depends(get_db), _us
     return await handle_driver_reject(db, booking)
 
 
-@app.get("/api/admin/settings")
-def get_admin_settings(_user: User = Depends(require_admin)):
+@app.post("/api/admin/bookings/{booking_id}/driver-progress")
+async def rest_driver_progress(
+    booking_id: int,
+    payload: DriverProgressRequest,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    booking = db.query(Booking).options(joinedload(Booking.customer), joinedload(Booking.driver)).filter(Booking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Reserva no encontrada")
+    return await handle_driver_progress(db, booking, payload.stage, notify_driver_wa=False)
+
+
+def _save_app_setting(db: Session, key: str, value: str) -> None:
+    row = db.query(AppSetting).filter(AppSetting.key == key).first()
+    if row:
+        row.value = value
+    else:
+        db.add(AppSetting(key=key, value=value))
+
+
+def _serialize_admin_settings() -> dict[str, Any]:
+    key = settings.GEMINI_API_KEY or ""
+    hint = f"••••{key[-4:]}" if len(key) >= 4 else ("configurada" if key else "")
     return {
+        "central_enabled": settings.CENTRAL_ENABLED,
+        "company_name": settings.APP_NAME,
+        "sergio_phone": settings.SERGIO_PHONE,
+        "sergio_telegram_chat_id": settings.SERGIO_TELEGRAM_CHAT_ID,
+        "owner_notify_channel": settings.OWNER_NOTIFY_CHANNEL,
+        "inbound_channel": settings.INBOUND_CHANNEL,
+        "inbound_filter_mode": settings.INBOUND_FILTER_MODE,
+        "inbound_filter_keywords": settings.INBOUND_FILTER_KEYWORDS,
+        "inbound_allowed_contacts": settings.INBOUND_ALLOWED_CONTACTS,
+        "telegram_group_enabled": settings.TELEGRAM_GROUP_ENABLED,
+        "telegram_group_id": settings.TELEGRAM_GROUP_ID,
+        "ai_auto_reply_enabled": settings.AI_AUTO_REPLY_ENABLED,
+        "gemini_model": settings.GEMINI_MODEL,
+        "has_gemini_api_key": bool(key),
+        "gemini_api_key_hint": hint,
+        "driver_dispatch_channel": settings.DRIVER_DISPATCH_CHANNEL,
         "require_sergio_preapproval_all": settings.REQUIRE_SERGIO_PREAPPROVAL_ALL,
         "driver_accept_timeout_minutes": settings.DRIVER_ACCEPT_TIMEOUT_MINUTES,
+        "special_trip_km_threshold": settings.SPECIAL_TRIP_KM_THRESHOLD,
+        "night_surcharge_start": settings.NIGHT_SURCHARGE_START,
+        "night_surcharge_end": settings.NIGHT_SURCHARGE_END,
+        "google_reviews_url": settings.GOOGLE_REVIEWS_URL,
     }
+
+
+@app.get("/api/admin/settings")
+def get_admin_settings(_user: User = Depends(require_admin)):
+    return _serialize_admin_settings()
 
 
 @app.put("/api/admin/settings")
-async def put_admin_settings(payload: SettingsUpdate, _user: User = Depends(require_admin)):
-    settings.REQUIRE_SERGIO_PREAPPROVAL_ALL = payload.require_sergio_preapproval_all
-    _persist_env_var("REQUIRE_SERGIO_PREAPPROVAL_ALL", "true" if payload.require_sergio_preapproval_all else "false")
-    if payload.driver_accept_timeout_minutes is not None and payload.driver_accept_timeout_minutes >= 1:
+async def put_admin_settings(payload: SettingsUpdate, db: Session = Depends(get_db), _user: User = Depends(require_admin)):
+    if payload.central_enabled is not None:
+        settings.CENTRAL_ENABLED = payload.central_enabled
+        val = "true" if payload.central_enabled else "false"
+        _save_app_setting(db, "central_enabled", val)
+        _persist_env_var("CENTRAL_ENABLED", val)
+    if payload.require_sergio_preapproval_all is not None:
+        settings.REQUIRE_SERGIO_PREAPPROVAL_ALL = payload.require_sergio_preapproval_all
+        val = "true" if payload.require_sergio_preapproval_all else "false"
+        _save_app_setting(db, "require_sergio_preapproval_all", val)
+        _persist_env_var("REQUIRE_SERGIO_PREAPPROVAL_ALL", val)
+    if payload.driver_accept_timeout_minutes is not None and 2 <= payload.driver_accept_timeout_minutes <= 120:
         settings.DRIVER_ACCEPT_TIMEOUT_MINUTES = payload.driver_accept_timeout_minutes
+        _save_app_setting(db, "driver_accept_timeout_minutes", str(payload.driver_accept_timeout_minutes))
         _persist_env_var("DRIVER_ACCEPT_TIMEOUT_MINUTES", str(payload.driver_accept_timeout_minutes))
-    out = {
-        "ok": True,
-        "require_sergio_preapproval_all": settings.REQUIRE_SERGIO_PREAPPROVAL_ALL,
-        "driver_accept_timeout_minutes": settings.DRIVER_ACCEPT_TIMEOUT_MINUTES,
-    }
+    if payload.company_name is not None and payload.company_name.strip():
+        settings.APP_NAME = payload.company_name.strip()
+        _save_app_setting(db, "company_name", settings.APP_NAME)
+    if payload.sergio_phone is not None:
+        settings.SERGIO_PHONE = normalize_phone(payload.sergio_phone)
+        _save_app_setting(db, "sergio_phone", settings.SERGIO_PHONE)
+        _persist_env_var("SERGIO_PHONE", settings.SERGIO_PHONE)
+    if payload.sergio_telegram_chat_id is not None:
+        settings.SERGIO_TELEGRAM_CHAT_ID = payload.sergio_telegram_chat_id.strip()
+        _save_app_setting(db, "sergio_telegram_chat_id", settings.SERGIO_TELEGRAM_CHAT_ID)
+        _persist_env_var("SERGIO_TELEGRAM_CHAT_ID", settings.SERGIO_TELEGRAM_CHAT_ID)
+    if payload.owner_notify_channel in {"solo_app", "whatsapp", "telegram", "whatsapp_y_telegram"}:
+        settings.OWNER_NOTIFY_CHANNEL = payload.owner_notify_channel
+        _save_app_setting(db, "owner_notify_channel", payload.owner_notify_channel)
+        _persist_env_var("OWNER_NOTIFY_CHANNEL", payload.owner_notify_channel)
+    sync_wa_filter = False
+    if payload.inbound_channel in {"whatsapp", "telegram", "ambos"}:
+        settings.INBOUND_CHANNEL = payload.inbound_channel
+        _save_app_setting(db, "inbound_channel", payload.inbound_channel)
+        _persist_env_var("INBOUND_CHANNEL", payload.inbound_channel)
+    if payload.inbound_filter_mode in {"todos", "palabras_clave", "solo_prueba"}:
+        settings.INBOUND_FILTER_MODE = payload.inbound_filter_mode
+        _save_app_setting(db, "inbound_filter_mode", payload.inbound_filter_mode)
+        _persist_env_var("INBOUND_FILTER_MODE", payload.inbound_filter_mode)
+        sync_wa_filter = True
+    if payload.inbound_filter_keywords is not None:
+        settings.INBOUND_FILTER_KEYWORDS = payload.inbound_filter_keywords.strip()
+        _save_app_setting(db, "inbound_filter_keywords", settings.INBOUND_FILTER_KEYWORDS)
+        _persist_env_var("INBOUND_FILTER_KEYWORDS", settings.INBOUND_FILTER_KEYWORDS)
+    if payload.inbound_allowed_contacts is not None:
+        settings.INBOUND_ALLOWED_CONTACTS = payload.inbound_allowed_contacts.strip()
+        _save_app_setting(db, "inbound_allowed_contacts", settings.INBOUND_ALLOWED_CONTACTS)
+        _persist_env_var("INBOUND_ALLOWED_CONTACTS", settings.INBOUND_ALLOWED_CONTACTS)
+        sync_wa_filter = True
+    if sync_wa_filter:
+        nums = [normalize_phone(x) for x in settings.INBOUND_ALLOWED_CONTACTS.replace("\n", ",").split(",") if normalize_phone(x)]
+        await update_wa_allowlist(settings.INBOUND_FILTER_MODE == "solo_prueba", nums)
+    if payload.telegram_group_enabled is not None:
+        settings.TELEGRAM_GROUP_ENABLED = payload.telegram_group_enabled
+        val = "true" if payload.telegram_group_enabled else "false"
+        _save_app_setting(db, "telegram_group_enabled", val)
+        _persist_env_var("TELEGRAM_GROUP_ENABLED", val)
+    if payload.telegram_group_id is not None:
+        settings.TELEGRAM_GROUP_ID = payload.telegram_group_id.strip()
+        _save_app_setting(db, "telegram_group_id", settings.TELEGRAM_GROUP_ID)
+        _persist_env_var("TELEGRAM_GROUP_ID", settings.TELEGRAM_GROUP_ID)
+    if payload.ai_auto_reply_enabled is not None:
+        settings.AI_AUTO_REPLY_ENABLED = payload.ai_auto_reply_enabled
+        val = "true" if payload.ai_auto_reply_enabled else "false"
+        _save_app_setting(db, "ai_auto_reply_enabled", val)
+        _persist_env_var("AI_AUTO_REPLY_ENABLED", val)
+    if payload.gemini_model is not None and payload.gemini_model.strip():
+        settings.GEMINI_MODEL = payload.gemini_model.strip()
+        _save_app_setting(db, "gemini_model", settings.GEMINI_MODEL)
+        _persist_env_var("GEMINI_MODEL", settings.GEMINI_MODEL)
+    if payload.gemini_api_key is not None:
+        cleaned_key = payload.gemini_api_key.strip()
+        # Only update if user explicitly sent a new key (or "__CLEAR__" to remove)
+        if cleaned_key == "__CLEAR__":
+            settings.GEMINI_API_KEY = ""
+            _persist_env_var("GEMINI_API_KEY", "")
+        elif cleaned_key:
+            settings.GEMINI_API_KEY = cleaned_key
+            _persist_env_var("GEMINI_API_KEY", cleaned_key)
+    if payload.driver_dispatch_channel in {"whatsapp", "whatsapp_y_telegram", "telegram"}:
+        settings.DRIVER_DISPATCH_CHANNEL = payload.driver_dispatch_channel
+        _save_app_setting(db, "driver_dispatch_channel", payload.driver_dispatch_channel)
+        _persist_env_var("DRIVER_DISPATCH_CHANNEL", payload.driver_dispatch_channel)
+    if payload.special_trip_km_threshold is not None and 5 <= payload.special_trip_km_threshold <= 500:
+        settings.SPECIAL_TRIP_KM_THRESHOLD = payload.special_trip_km_threshold
+        _save_app_setting(db, "special_trip_km_threshold", str(payload.special_trip_km_threshold))
+        _persist_env_var("SPECIAL_TRIP_KM_THRESHOLD", str(payload.special_trip_km_threshold))
+    if payload.night_surcharge_start is not None and 0 <= payload.night_surcharge_start <= 23:
+        settings.NIGHT_SURCHARGE_START = payload.night_surcharge_start
+        _save_app_setting(db, "night_surcharge_start", str(payload.night_surcharge_start))
+        _persist_env_var("NIGHT_SURCHARGE_START", str(payload.night_surcharge_start))
+    if payload.night_surcharge_end is not None and 0 <= payload.night_surcharge_end <= 23:
+        settings.NIGHT_SURCHARGE_END = payload.night_surcharge_end
+        _save_app_setting(db, "night_surcharge_end", str(payload.night_surcharge_end))
+        _persist_env_var("NIGHT_SURCHARGE_END", str(payload.night_surcharge_end))
+    if payload.google_reviews_url is not None and payload.google_reviews_url.strip():
+        settings.GOOGLE_REVIEWS_URL = payload.google_reviews_url.strip()
+        _save_app_setting(db, "google_reviews_url", settings.GOOGLE_REVIEWS_URL)
+        _persist_env_var("GOOGLE_REVIEWS_URL", settings.GOOGLE_REVIEWS_URL)
+    db.commit()
+    out = {"ok": True, **_serialize_admin_settings()}
     await ws_manager.broadcast_admin({"type": "settings_updated", "settings": out})
     return out
+
+
+@app.post("/api/admin/ai/test")
+async def admin_test_ai(payload: AiTestRequest, _user: User = Depends(require_admin)):
+    return await test_llm_connection(payload.sample_text)
+
+
+@app.post("/api/auth/change-password")
+def change_password(payload: ChangePasswordRequest, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Contraseña actual incorrecta")
+    if len(payload.new_password.strip()) < 6:
+        raise HTTPException(status_code=400, detail="La nueva contraseña debe tener al menos 6 caracteres")
+    user.password_hash = hash_password(payload.new_password.strip())
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/push/public-key")
+def push_public_key(_user: User = Depends(require_admin)):
+    return {"public_key": get_vapid_public_key()}
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe(payload: PushSubscribeRequest, db: Session = Depends(get_db), _user: User = Depends(require_admin)):
+    p256dh = (payload.keys or {}).get("p256dh", "")
+    auth = (payload.keys or {}).get("auth", "")
+    if not payload.endpoint or not p256dh or not auth:
+        raise HTTPException(status_code=400, detail="Suscripción Push incompleta")
+    sub = save_subscription(db, payload.endpoint, p256dh, auth, payload.user_agent)
+    return {"ok": True, "id": sub.id}
+
+
+@app.post("/api/push/test")
+def push_test(db: Session = Depends(get_db), _user: User = Depends(require_admin)):
+    res = send_push_to_all(
+        db,
+        title="Monit Tour · Notificaciones activas",
+        body="Vas a recibir avisos al instante cuando entren consultas, confirmaciones o avances de choferes.",
+        url="/",
+        tag="test-push",
+    )
+    return {"ok": True, **res}
 
 
 @app.get("/api/admin/customers")
@@ -1429,10 +2214,14 @@ def list_drivers(db: Session = Depends(get_db), _user: User = Depends(require_ad
 
 @app.post("/api/admin/drivers")
 def create_driver(payload: DriverCreate, db: Session = Depends(get_db), _user: User = Depends(require_admin)):
+    pref = (payload.preferred_channel or "default").strip().lower()
+    if pref not in {"default", "whatsapp", "telegram", "whatsapp_y_telegram"}:
+        pref = "default"
     drv = Driver(
         name=payload.name.strip(),
         phone=normalize_phone(payload.phone) if payload.phone else None,
         telegram_chat_id=(payload.telegram_chat_id or "").strip() or None,
+        preferred_channel=pref,
         vehicle_type=payload.vehicle_type,
         vehicle_model=(payload.vehicle_model or "").strip() or None,
         license_plate=(payload.license_plate or "").strip().upper() or None,
@@ -1452,6 +2241,11 @@ def patch_driver(driver_id: int, payload: DriverPatch, db: Session = Depends(get
     data = payload.model_dump(exclude_unset=True)
     if "phone" in data:
         data["phone"] = normalize_phone(data["phone"]) if data["phone"] else None
+    if "telegram_chat_id" in data:
+        data["telegram_chat_id"] = (data["telegram_chat_id"] or "").strip() or None
+    if "preferred_channel" in data:
+        pref = (data["preferred_channel"] or "default").strip().lower()
+        data["preferred_channel"] = pref if pref in {"default", "whatsapp", "telegram", "whatsapp_y_telegram"} else "default"
     if "license_plate" in data and data["license_plate"]:
         data["license_plate"] = data["license_plate"].strip().upper()
     for k, v in data.items():
@@ -1459,6 +2253,16 @@ def patch_driver(driver_id: int, payload: DriverPatch, db: Session = Depends(get
     db.commit()
     db.refresh(drv)
     return serialize_driver(drv)
+
+
+@app.delete("/api/admin/drivers/{driver_id}")
+def delete_driver(driver_id: int, db: Session = Depends(get_db), _user: User = Depends(require_admin)):
+    drv = db.query(Driver).filter(Driver.id == driver_id).first()
+    if not drv:
+        raise HTTPException(status_code=404, detail="Chofer no encontrado")
+    db.delete(drv)
+    db.commit()
+    return {"ok": True, "deleted_id": driver_id}
 
 
 @app.get("/api/admin/metrics/weekly")
@@ -1535,6 +2339,25 @@ def serve_styles():
 @app.get("/app.js")
 def serve_app_js():
     return FileResponse(FRONTEND_DIR / "app.js", media_type="application/javascript")
+
+
+@app.get("/manifest.webmanifest")
+def serve_manifest():
+    return FileResponse(FRONTEND_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def serve_sw():
+    return FileResponse(FRONTEND_DIR / "sw.js", media_type="application/javascript")
+
+
+@app.get("/icons/{filename}")
+def serve_icon(filename: str):
+    safe = Path(filename).name
+    target = FRONTEND_DIR / "icons" / safe
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Ícono no encontrado")
+    return FileResponse(target, media_type="image/png")
 
 
 @app.get("/")

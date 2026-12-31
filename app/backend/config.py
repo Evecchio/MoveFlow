@@ -60,10 +60,12 @@ class Settings:
     # IA (Gemini)
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    AI_AUTO_REPLY_ENABLED: bool = _bool("AI_AUTO_REPLY_ENABLED", True)
 
     # Telegram Bot API (Long Polling por defecto en local)
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     TELEGRAM_GROUP_ID: str = os.getenv("TELEGRAM_GROUP_ID", "").strip()
+    TELEGRAM_GROUP_ENABLED: bool = _bool("TELEGRAM_GROUP_ENABLED", False)
     TELEGRAM_USE_POLLING: bool = _bool("TELEGRAM_USE_POLLING", True)
     SERGIO_TELEGRAM_CHAT_ID: str = os.getenv("SERGIO_TELEGRAM_CHAT_ID", "").strip()
 
@@ -73,7 +75,16 @@ class Settings:
     WA_ALLOWED_NUMBERS: str = os.getenv("WA_ALLOWED_NUMBERS", "").strip()
 
     # Operación Monit Tour
+    CENTRAL_ENABLED: bool = _bool("CENTRAL_ENABLED", True)
     SERGIO_PHONE: str = normalize_phone(os.getenv("SERGIO_PHONE", ""))
+    OWNER_NOTIFY_CHANNEL: str = os.getenv("OWNER_NOTIFY_CHANNEL", "solo_app").strip().lower()
+    INBOUND_CHANNEL: str = os.getenv("INBOUND_CHANNEL", "whatsapp").strip().lower()  # whatsapp | telegram | ambos
+    INBOUND_FILTER_MODE: str = os.getenv("INBOUND_FILTER_MODE", "todos").strip().lower()  # todos | palabras_clave | solo_prueba
+    INBOUND_FILTER_KEYWORDS: str = os.getenv(
+        "INBOUND_FILTER_KEYWORDS",
+        "traslado, ezeiza, aeroparque, viaje, presupuesto, transfer, remis, aeropuerto",
+    ).strip()
+    INBOUND_ALLOWED_CONTACTS: str = os.getenv("INBOUND_ALLOWED_CONTACTS", "").strip()
     GOOGLE_REVIEWS_URL: str = os.getenv(
         "GOOGLE_REVIEWS_URL",
         "https://g.page/r/monit-tour-buenos-aires/review",
@@ -83,6 +94,7 @@ class Settings:
     SPECIAL_TRIP_KM_THRESHOLD: int = _int("SPECIAL_TRIP_KM_THRESHOLD", 50)
     REQUIRE_SERGIO_PREAPPROVAL_ALL: bool = _bool("REQUIRE_SERGIO_PREAPPROVAL_ALL", True)
     DRIVER_ACCEPT_TIMEOUT_MINUTES: int = _int("DRIVER_ACCEPT_TIMEOUT_MINUTES", 15)
+    DRIVER_DISPATCH_CHANNEL: str = os.getenv("DRIVER_DISPATCH_CHANNEL", "whatsapp").strip().lower()
     FLIGHT_API_KEY: str = os.getenv("FLIGHT_API_KEY", "").strip()
 
     @property

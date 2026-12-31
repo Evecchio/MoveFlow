@@ -6,9 +6,9 @@ import secrets
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
-from backend.config import settings
+from backend.config import normalize_phone, settings
 from backend.database import Base, SessionLocal, engine
-from backend.models import Driver, PricingRule, User
+from backend.models import AppSetting, Driver, PricingRule, User
 
 
 def _ensure_columns() -> None:
@@ -18,7 +18,13 @@ def _ensure_columns() -> None:
     migrations = [
         ("drivers", "vehicle_model", "VARCHAR(120)"),
         ("drivers", "license_plate", "VARCHAR(40)"),
+        ("drivers", "preferred_channel", "VARCHAR(30) DEFAULT 'default' NOT NULL"),
         ("bookings", "driver_accepted_at", "TIMESTAMP"),
+        ("bookings", "driver_progress", "VARCHAR(40)"),
+        ("bookings", "en_camino_at", "TIMESTAMP"),
+        ("bookings", "arrived_pickup_at", "TIMESTAMP"),
+        ("bookings", "on_board_at", "TIMESTAMP"),
+        ("bookings", "completed_at", "TIMESTAMP"),
         ("bookings", "driver_timeout_alerted", "BOOLEAN DEFAULT 0 NOT NULL"),
         ("bookings", "rejected_driver_ids", "VARCHAR(255)"),
     ]
@@ -127,9 +133,62 @@ def init_db_and_seed(db: Session | None = None) -> None:
                 )
 
         db.commit()
+        load_persisted_settings(db)
     finally:
         if own_session:
             db.close()
+
+
+def load_persisted_settings(db: Session) -> None:
+    """Aplica sobre `settings` los ajustes guardados en SQLite para sobrevivir reinicios."""
+    rows = {r.key: r.value for r in db.query(AppSetting).all()}
+    if not rows:
+        return
+    if "company_name" in rows and rows["company_name"].strip():
+        settings.APP_NAME = rows["company_name"].strip()
+    if "central_enabled" in rows:
+        settings.CENTRAL_ENABLED = rows["central_enabled"].lower() in {"1", "true", "yes", "si", "on"}
+    if "sergio_phone" in rows:
+        settings.SERGIO_PHONE = normalize_phone(rows["sergio_phone"])
+    if "sergio_telegram_chat_id" in rows:
+        settings.SERGIO_TELEGRAM_CHAT_ID = rows["sergio_telegram_chat_id"].strip()
+    if "owner_notify_channel" in rows and rows["owner_notify_channel"] in {"solo_app", "whatsapp", "telegram", "whatsapp_y_telegram"}:
+        settings.OWNER_NOTIFY_CHANNEL = rows["owner_notify_channel"]
+    if "inbound_channel" in rows and rows["inbound_channel"] in {"whatsapp", "telegram", "ambos"}:
+        settings.INBOUND_CHANNEL = rows["inbound_channel"]
+    if "inbound_filter_mode" in rows and rows["inbound_filter_mode"] in {"todos", "palabras_clave", "solo_prueba"}:
+        settings.INBOUND_FILTER_MODE = rows["inbound_filter_mode"]
+    if "inbound_filter_keywords" in rows:
+        settings.INBOUND_FILTER_KEYWORDS = rows["inbound_filter_keywords"].strip()
+    if "inbound_allowed_contacts" in rows:
+        settings.INBOUND_ALLOWED_CONTACTS = rows["inbound_allowed_contacts"].strip()
+    if "telegram_group_enabled" in rows:
+        settings.TELEGRAM_GROUP_ENABLED = rows["telegram_group_enabled"].lower() in {"1", "true", "yes", "si", "on"}
+    if "telegram_group_id" in rows:
+        settings.TELEGRAM_GROUP_ID = rows["telegram_group_id"].strip()
+    if "ai_auto_reply_enabled" in rows:
+        settings.AI_AUTO_REPLY_ENABLED = rows["ai_auto_reply_enabled"].lower() in {"1", "true", "yes", "si", "on"}
+    if "gemini_model" in rows and rows["gemini_model"].strip():
+        settings.GEMINI_MODEL = rows["gemini_model"].strip()
+    if "google_reviews_url" in rows and rows["google_reviews_url"].strip():
+        settings.GOOGLE_REVIEWS_URL = rows["google_reviews_url"].strip()
+    if "driver_dispatch_channel" in rows and rows["driver_dispatch_channel"] in {"whatsapp", "whatsapp_y_telegram", "telegram"}:
+        settings.DRIVER_DISPATCH_CHANNEL = rows["driver_dispatch_channel"]
+    if "require_sergio_preapproval_all" in rows:
+        settings.REQUIRE_SERGIO_PREAPPROVAL_ALL = rows["require_sergio_preapproval_all"].lower() in {"1", "true", "yes", "si"}
+    for key, attr, lo, hi in (
+        ("special_trip_km_threshold", "SPECIAL_TRIP_KM_THRESHOLD", 5, 500),
+        ("night_surcharge_start", "NIGHT_SURCHARGE_START", 0, 23),
+        ("night_surcharge_end", "NIGHT_SURCHARGE_END", 0, 23),
+        ("driver_accept_timeout_minutes", "DRIVER_ACCEPT_TIMEOUT_MINUTES", 2, 120),
+    ):
+        if key in rows:
+            try:
+                val = int(rows[key])
+                if lo <= val <= hi:
+                    setattr(settings, attr, val)
+            except ValueError:
+                pass
 
 
 if __name__ == "__main__":

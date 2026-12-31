@@ -306,7 +306,21 @@ async function startSocket() {
             startSocket();
           }, 3000);
         } else {
-          reconnecting = false;
+          console.log("[wa-bridge] Sesión expirada/desvinculada (401). Limpiando credenciales y generando nuevo QR automáticamente...");
+          try {
+            if (sock) {
+              sock.ev.removeAllListeners();
+              sock = null;
+            }
+            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+            fs.mkdirSync(AUTH_DIR, { recursive: true });
+          } catch (cleanErr) {
+            console.warn("[wa-bridge] Error limpiando wa_auth:", cleanErr.message);
+          }
+          setTimeout(() => {
+            reconnecting = false;
+            startSocket();
+          }, 1500);
         }
       }
     });
@@ -450,6 +464,7 @@ app.put("/allowlist", (req, res) => {
 app.post("/send", async (req, res) => {
   const digits = normalizeDigits(req.body.phone);
   const text = String(req.body.text || "").trim();
+  const bypassAllowlist = req.body.bypass_allowlist === true;
   if (!digits || !text) {
     return res.status(400).json({ ok: false, error: "phone y text son obligatorios" });
   }
@@ -458,7 +473,7 @@ app.post("/send", async (req, res) => {
   }
   const primaryJid = replyJidById.get(digits) || `${digits}@s.whatsapp.net`;
   const altPhone = lidToPhone.get(digits);
-  if (!isAllowedAny([digits, altPhone].filter(Boolean))) {
+  if (!bypassAllowlist && !isAllowedAny([digits, altPhone].filter(Boolean))) {
     return res.status(403).json({
       ok: false,
       error: `Número +${digits} bloqueado por WA_ALLOWLIST_ONLY. Agregalo en la lista blanca del Panel CRM.`,

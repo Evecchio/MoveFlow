@@ -1,14 +1,14 @@
 """
 Suite de pruebas End-to-End (E2E) para Monit Tour — Central Operativa 24/7.
-Valida todos los criterios de aceptación + Flujo de Doble Confirmación con Recomendación de Chofer:
-  1. Arranque y /api/health == ok
+Valida todos los criterios de aceptación + Flujo de Doble Confirmación, Aceptación de Chofer y 4 Etapas:
+  1. Arranque, /api/health == ok y assets PWA/Web Push
   2. Aislamiento de sesiones entre dos clientes distintos + cambio de tarifa en vivo
   3. Paso 1 (1ª Confirmación Sergio): bloquea precio, sugiere chofer informativo, aprueba -> presupuesto_enviado
   4. Caso Pasajero dice NO -> cancelada sin notificar al chofer
-  5. Caso Pasajero dice CONFIRMO -> pendiente_despacho (chofer aún no avisado) -> Paso 2 (2ª Confirmación Sergio)
-     con edición opcional -> en_curso + Ficha al chofer + Aviso de chofer al pasajero
+  5. Caso Pasajero dice CONFIRMO -> pendiente_despacho -> Paso 2 (Despacho -> esperando_chofer)
+     -> Rechazo y re-recomendación o Aceptación del chofer -> en_curso + 4 etapas de movilización + rollback
   6. Etapas 3, 4 y 5: recordatorio 24h, demora de vuelo EZE, vuelta 48h, encuesta 1-5 y resumen semanal
-  7. Limpieza automática de registros E2E + verificación de backup restaurable.
+  7. Restauración intacta de ajustes previos + limpieza automática de registros E2E + backup restaurable.
 """
 from __future__ import annotations
 
@@ -20,10 +20,14 @@ import uuid
 from pathlib import Path
 
 import httpx
+from dotenv import dotenv_values
+
+APP_DIR = Path(__file__).resolve().parent
+ENV_LOCAL = dotenv_values(APP_DIR / ".env") if (APP_DIR / ".env").exists() else {}
 
 BASE_URL = os.getenv("TEST_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
-ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "sergio@monit-tour.com.ar")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "monit2026")
+ADMIN_EMAIL = os.getenv("ADMIN_EMAIL") or ENV_LOCAL.get("ADMIN_EMAIL") or "sergio@monit-tour.com.ar"
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD") or ENV_LOCAL.get("ADMIN_PASSWORD") or "monit2026"
 
 
 def _assert(cond: bool, msg: str) -> None:
@@ -33,31 +37,73 @@ def _assert(cond: bool, msg: str) -> None:
 
 
 def _cleanup_e2e_rows() -> None:
-    db_path = Path(__file__).resolve().parent / "data" / "monit_tour.db"
+    db_path = APP_DIR / "data" / "monit_tour.db"
     if db_path.exists():
         conn = sqlite3.connect(db_path)
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("DELETE FROM customers WHERE session_id LIKE 'e2e_%'")
+        conn.execute("DELETE FROM drivers WHERE name LIKE 'Chofer E2E%'")
         conn.commit()
         conn.close()
 
 
 def run_all() -> None:
+    prev_settings = None
+    headers = {}
+    created_driver_id = None
     try:
         with httpx.Client(base_url=BASE_URL, timeout=15.0) as client:
-            # 1. Health check
-            print("\n1) Verificando /api/health...")
+            # 1. Health check & PWA assets
+            print("\n1) Verificando /api/health y assets PWA...")
             r = client.get("/api/health")
             _assert(r.status_code == 200, "GET /api/health devuelve 200")
             h = r.json()
             _assert(h["status"] == "ok" and h["database"]["ok"], f"Health ok (DB={h['database']['engine']}, AI={h['ai']['mode']})")
 
-            # 2. Login CRM
-            print("\n2) Autenticando en el Panel CRM...")
+            for asset in ("/", "/manifest.webmanifest", "/sw.js", "/app.js", "/styles.css", "/widget.js"):
+                ra = client.get(asset)
+                _assert(ra.status_code == 200, f"Asset {asset} disponible (200 OK)")
+
+            # 2. Login CRM + snapshot de settings previos (aislar notificaciones externas durante test)
+            print("\n2) Autenticando en el Panel CRM y preparando entorno aislado E2E...")
             r = client.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
             _assert(r.status_code == 200, "Login admin exitoso")
             token = r.json()["access_token"]
             headers = {"Authorization": f"Bearer {token}"}
+
+            r_vapid = client.get("/api/push/public-key", headers=headers)
+            _assert(r_vapid.status_code == 200 and len(r_vapid.json().get("public_key", "")) > 40, "Clave pública VAPID Web Push operativa")
+
+            prev_settings = client.get("/api/admin/settings", headers=headers).json()
+            client.put(
+                "/api/admin/settings",
+                headers=headers,
+                json={
+                    "central_enabled": True,
+                    "ai_auto_reply_enabled": True,
+                    "require_sergio_preapproval_all": True,
+                    "owner_notify_channel": "solo_app",
+                    "telegram_group_enabled": False,
+                },
+            )
+
+            # Crear chofer E2E temporal sin teléfono/Telegram real para no enviar mensajes externos durante el test
+            r_drv = client.post(
+                "/api/admin/drivers",
+                headers=headers,
+                json={
+                    "name": "Chofer E2E Minivan",
+                    "phone": None,
+                    "telegram_chat_id": None,
+                    "preferred_channel": "default",
+                    "vehicle_type": "minivan",
+                    "vehicle_model": "Mercedes-Benz Vito",
+                    "license_plate": "AE123ZZ",
+                    "active": True,
+                },
+            )
+            _assert(r_drv.status_code == 200, "Chofer E2E temporal creado")
+            created_driver_id = r_drv.json()["id"]
 
             # 3. Aislamiento de sesiones + Paso 1 (sin revelar precio) + recomendación informativa + cambio de tarifa en vivo
             print("\n3) Probando aislamiento, recomendación informativa (Paso 1) y tarifa en vivo...")
@@ -94,6 +140,11 @@ def run_all() -> None:
             _assert(d2["customer_id"] != d1["customer_id"], "Sesiones completamente aisladas")
             _assert(d2["booking"]["vehicle_type"] == "auto", "2 pax + 2 large bags asignó AUTO ejecutivo")
 
+            # Verificar serialización de bandeja de clientes (last_message con content string)
+            custs = client.get("/api/admin/customers", headers=headers).json()["customers"]
+            c1_row = next(c for c in custs if c["id"] == d1["customer_id"])
+            _assert(isinstance(c1_row["last_message"], dict) and bool(c1_row["last_message"].get("content")), "Bandeja de clientes expone last_message.content válido")
+
             # Cambio de tarifa en vivo
             pricing = client.get("/api/admin/pricing", headers=headers).json()["pricing_rules"]
             eze_minivan = next(p for p in pricing if "Ezeiza" in p["zone_or_service"] and p["vehicle_type"] == "minivan")
@@ -120,8 +171,8 @@ def run_all() -> None:
             r_no = client.post("/api/chat/message", json={"session_id": s3, "content": "No gracias, lo cancelo"})
             _assert(r_no.json()["booking"]["status"] == "cancelada", "Pasajero dijo NO -> reserva cancelada sin tocar chofer")
 
-            # 5. Doble confirmación completa (Paso 1 -> Cliente CONFIRMO -> Paso 2 -> Despacho con edición)
-            print("\n5) Probando Doble Confirmación completa (Paso 1 -> CONFIRMO -> Paso 2 -> Despacho)...")
+            # 5. Doble confirmación completa + Aceptación Chofer + 4 Etapas de Movilización
+            print("\n5) Probando Doble Confirmación + Aceptación de Chofer + 4 Etapas de Movilización...")
             b1_id = b1["id"]
             r_ap1 = client.post(
                 f"/api/admin/bookings/{b1_id}/approve",
@@ -135,29 +186,50 @@ def run_all() -> None:
             b1_after_conf = r_conf1.json()["booking"]
             _assert(b1_after_conf["status"] == "pendiente_despacho", "Cliente dijo CONFIRMO -> pendiente_despacho (vuelve a Sergio)")
             _assert(b1_after_conf["dispatched_at"] is None, "Chofer TODAVÍA no fue notificado (esperando 2ª confirmación Sergio)")
-            rec_drv = b1_after_conf["driver_recommendation"]["recommended"]
-            _assert(rec_drv is not None, f"Paso 2 recomienda chofer: {rec_drv['name']}")
 
-            # Paso 2: Sergio despacha editando tarifa/nota o confirmando recomendación
+            # Paso 2: Sergio despacha al chofer E2E -> esperando_chofer
             r_disp = client.post(
                 f"/api/admin/bookings/{b1_id}/dispatch-driver",
                 headers=headers,
-                json={"driver_id": rec_drv["driver_id"], "estimated_price": 79000, "note": "Cartel con nombre en arribos"},
+                json={"driver_id": created_driver_id, "estimated_price": 79000, "note": "Cartel con nombre en arribos"},
             )
-            _assert(r_disp.status_code == 200 and r_disp.json()["ok"], "Paso 2 Sergio confirmó y despachó chofer")
+            _assert(r_disp.status_code == 200 and r_disp.json()["ok"], "Paso 2 Sergio confirmó y despachó ficha al chofer")
             disp_data = r_disp.json()
-            _assert(disp_data["booking"]["status"] == "en_curso", "Reserva pasó a en_curso tras Paso 2")
-            _assert(disp_data["passenger_notified"] is True and "Chofer:" in disp_data["aviso_pasajero"], "Pasajero recibió aviso diferenciado de chofer asignado")
-            _assert("FICHA OPERATIVA" in disp_data["ficha"], "Chofer recibió Ficha Operativa diferenciada")
+            _assert(disp_data["booking"]["status"] == "esperando_chofer" and disp_data["awaiting_driver_acceptance"] is True, "Reserva pasó a esperando_chofer")
+            _assert("FICHA OPERATIVA" in disp_data["ficha"], "Chofer recibió Ficha Operativa estructurada")
 
-            # 6. Etapas 3, 4 y 5 (recordatorio, vuelo, vuelta, encuesta 1-5, métricas)
-            print("\n6) Probando Etapas 3, 4 y 5 (recordatorio, demora vuelo, vuelta 48h, encuesta 1-5)...")
+            # Simular rechazo del chofer -> vuelve a pendiente_despacho y registra rejected_driver_ids
+            r_rej = client.post(f"/api/admin/bookings/{b1_id}/driver-reject", headers=headers)
+            _assert(r_rej.status_code == 200 and r_rej.json()["booking"]["status"] == "pendiente_despacho", "Rechazo de chofer devuelve reserva a pendiente_despacho")
+
+            # Re-despachar y confirmar aceptación del chofer -> en_curso
+            client.post(
+                f"/api/admin/bookings/{b1_id}/dispatch-driver",
+                headers=headers,
+                json={"driver_id": created_driver_id, "estimated_price": 79000},
+            )
+            r_acc = client.post(f"/api/admin/bookings/{b1_id}/driver-accept", headers=headers)
+            _assert(r_acc.status_code == 200 and r_acc.json()["ok"], "Chofer aceptó el traslado")
+            acc_data = r_acc.json()
+            _assert(acc_data["booking"]["status"] == "en_curso" and acc_data["booking"]["driver_progress"] == "asignado", "Reserva pasó a en_curso (etapa: asignado)")
+            _assert("Chofer:" in acc_data["aviso_pasajero"] and "AE123ZZ" in acc_data["aviso_pasajero"], "Pasajero recibió aviso con nombre, modelo y patente del chofer")
+
+            # Avance por etapas + corrección/rollback + finalización
+            for stg in ("en_camino", "en_puerta", "en_camino", "pasajero_a_bordo"):
+                r_pr = client.post(f"/api/admin/bookings/{b1_id}/driver-progress", headers=headers, json={"stage": stg})
+                _assert(r_pr.status_code == 200 and r_pr.json()["booking"]["driver_progress"] == stg, f"Etapa chofer registrada OK: {stg}")
+
+            # 6. Etapas 3, 4 y 5 (recordatorio, vuelo, vuelta, finalización + encuesta 1-5, métricas)
+            print("\n6) Probando Etapas 3, 4 y 5 (recordatorio, demora vuelo, vuelta 48h, finalización y encuesta 1-5)...")
             _assert(client.post("/api/admin/simulate/reminder_24h", headers=headers, json={"booking_id": b1_id}).json()["ok"], "Recordatorio 24h OK")
             flt = client.post("/api/admin/simulate/flight_delay", headers=headers, json={"booking_id": b1_id, "delay_minutes": 40, "new_eta": "18:40 hs"}).json()
             _assert("Demorado" in flt["flight_status"], "Alerta demora de vuelo EZE OK")
             _assert(client.post("/api/admin/simulate/return_offer_48h", headers=headers, json={"booking_id": b1_id}).json()["ok"], "Oferta vuelta 48h OK")
 
-            client.post("/api/admin/simulate/rating_request", headers=headers, json={"booking_id": b1_id})
+            # Finalizar traslado (dispara automáticamente solicitud de calificación 1-5)
+            r_fin = client.post(f"/api/admin/bookings/{b1_id}/driver-progress", headers=headers, json={"stage": "finalizado"})
+            _assert(r_fin.status_code == 200 and r_fin.json()["booking"]["status"] == "finalizada", "Etapa finalizado marcó reserva como finalizada y pidió calificación")
+
             r_rate5 = client.post("/api/chat/message", json={"session_id": s1, "content": "5 excelente servicio"})
             _assert("google" in r_rate5.json()["reply"].lower() or "review" in r_rate5.json()["reply"].lower(), "Calificación 5★ envió link a Google Reviews")
 
@@ -166,8 +238,12 @@ def run_all() -> None:
             r_rate2 = client.post("/api/chat/message", json={"session_id": s2, "content": "2 llego tarde"})
             _assert("google" not in r_rate2.json()["reply"].lower() and "sergio" in r_rate2.json()["reply"].lower(), "Calificación 2★ bloqueó Google Reviews y alertó en privado")
 
+            # Métricas semanales
+            m = client.get("/api/admin/metrics/weekly", headers=headers)
+            _assert(m.status_code == 200 and "total_inquiries" in m.json(), "Resumen semanal /api/admin/metrics/weekly OK")
+
             # Backup restaurable check
-            backups_dir = Path(__file__).resolve().parent / "backups"
+            backups_dir = APP_DIR / "backups"
             gz_files = sorted(backups_dir.glob("*.sql.gz"))
             if gz_files:
                 latest = gz_files[-1]
@@ -179,10 +255,28 @@ def run_all() -> None:
                 mem.close()
                 _assert(count > 0, f"Backup {latest.name} restaurable OK ({count} reglas)")
     finally:
+        if prev_settings and headers:
+            try:
+                with httpx.Client(base_url=BASE_URL, timeout=10.0) as client:
+                    if created_driver_id:
+                        client.delete(f"/api/admin/drivers/{created_driver_id}", headers=headers)
+                    client.put(
+                        "/api/admin/settings",
+                        headers=headers,
+                        json={
+                            "central_enabled": prev_settings.get("central_enabled", True),
+                            "ai_auto_reply_enabled": prev_settings.get("ai_auto_reply_enabled", True),
+                            "require_sergio_preapproval_all": prev_settings.get("require_sergio_preapproval_all", False),
+                            "owner_notify_channel": prev_settings.get("owner_notify_channel", "solo_app"),
+                            "telegram_group_enabled": prev_settings.get("telegram_group_enabled", False),
+                        },
+                    )
+            except Exception:
+                pass
         _cleanup_e2e_rows()
-        print("  [CLEAN] Registros E2E eliminados del tablero local.")
+        print("  [CLEAN] Registros E2E eliminados y ajustes previos restaurados intactos.")
 
-    print("\n✅ TODAS LAS PRUEBAS E2E DE DOBLE CONFIRMACIÓN PASARON CON ÉXITO.\n")
+    print("\n✅ TODAS LAS PRUEBAS E2E DE MONIT TOUR PASARON CON ÉXITO.\n")
 
 
 if __name__ == "__main__":

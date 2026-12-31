@@ -4,6 +4,7 @@ app/.env
 app/data/wa_auth/
 app/data/wa_allowlist.json
 app/data/wa_jid_map.json
+app/data/vapid_keys.json
 
 # Base de datos en vivo, uploads y backups locales
 app/data/*.db
@@ -29,6 +30,7 @@ node_modules/
 *.mkv
 
 # Artefactos derivados y archivos del sistema
+.idea/
 .notebooklm_snapshots/
 .DS_Store
 Thumbs.db

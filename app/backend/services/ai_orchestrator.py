@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from typing import Any
 from sqlalchemy.orm import Session
 
@@ -12,6 +14,38 @@ from backend.models import Booking, Customer
 from backend.services.pricing_engine import calculate_quote, format_ars
 
 logger = logging.getLogger("monit_tour.ai")
+
+LAST_AI_DIAGNOSTIC: dict[str, Any] = {
+    "engine": "deterministic_fallback",
+    "model": "rules-es-en-pt",
+    "latency_ms": None,
+    "last_error": None,
+    "checked_at": None,
+}
+
+
+def _strip_json_fences(raw: str) -> str:
+    txt = (raw or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*", "", txt, flags=re.I)
+        txt = re.sub(r"\s*```$", "", txt)
+    return txt.strip()
+
+
+def _call_gemini_sync(api_key: str, model: str, contents: list[Any]) -> str:
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=model,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.1,
+        ),
+    )
+    return (response.text or "").strip()
 
 
 def _detect_language(text: str, current: str = "es") -> str:
@@ -180,15 +214,23 @@ async def transcribe_and_extract_with_gemini(
     existing_booking: Booking,
     language: str,
 ) -> tuple[str, dict[str, Any]]:
-    """Usa Gemini 2.5 Flash (SDK google-genai) si GEMINI_API_KEY está configurada."""
+    """Usa Gemini (SDK google-genai) en un hilo separado si GEMINI_API_KEY está configurada."""
     if not settings.GEMINI_API_KEY:
+        LAST_AI_DIAGNOSTIC.update(
+            {
+                "engine": "deterministic_fallback",
+                "model": "rules-es-en-pt",
+                "latency_ms": 0,
+                "last_error": "GEMINI_API_KEY no configurada",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
         return text, {}
 
+    t0 = time.perf_counter()
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=settings.GEMINI_API_KEY)
         current_state = {
             "pickup_address": existing_booking.pickup_address,
             "destination": existing_booking.destination,
@@ -221,21 +263,83 @@ async def transcribe_and_extract_with_gemini(
         if audio_bytes:
             contents.append(types.Part.from_bytes(data=audio_bytes, mime_type=audio_mime or "audio/ogg"))
 
-        response = client.models.generate_content(
-            model=settings.GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.1,
-            ),
+        raw_json = await asyncio.to_thread(
+            _call_gemini_sync, settings.GEMINI_API_KEY, settings.GEMINI_MODEL, contents
         )
-        raw_json = (response.text or "").strip()
-        parsed = json.loads(raw_json) if raw_json else {}
+        cleaned = _strip_json_fences(raw_json)
+        parsed = json.loads(cleaned) if cleaned else {}
         transcript = parsed.pop("transcript", None) or text
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        LAST_AI_DIAGNOSTIC.update(
+            {
+                "engine": "gemini",
+                "model": settings.GEMINI_MODEL,
+                "latency_ms": latency_ms,
+                "last_error": None,
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
         return transcript, parsed
     except Exception as exc:
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        LAST_AI_DIAGNOSTIC.update(
+            {
+                "engine": "deterministic_fallback",
+                "model": "rules-es-en-pt",
+                "latency_ms": latency_ms,
+                "last_error": str(exc),
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
         logger.warning("Gemini fallback activado: %s", exc)
         return text, {}
+
+
+async def test_llm_connection(sample_text: str | None = None) -> dict[str, Any]:
+    """Prueba real del motor LLM (o fallback) sin modificar reservas en base de datos."""
+    probe = (sample_text or "").strip() or (
+        "Hola, mañana a las 15:30 hs somos 3 personas con 2 valijas grandes desde Palermo a Ezeiza, vuelo AR1304."
+    )
+    dummy = Booking(customer_id=0, status="nueva_consulta")
+    t0 = time.perf_counter()
+    if not settings.GEMINI_API_KEY:
+        heur = _heuristic_extract(probe, dummy)
+        heur["language"] = _detect_language(probe, "es")
+        return {
+            "ok": False,
+            "engine": "deterministic_fallback",
+            "model": "rules-es-en-pt",
+            "api_key_configured": False,
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+            "sample_text": probe,
+            "extracted": heur,
+            "error": "No hay GEMINI_API_KEY configurada. El sistema está usando reglas locales (sin LLM ni transcripción de audios).",
+        }
+
+    transcript, extracted = await transcribe_and_extract_with_gemini(probe, None, None, dummy, "es")
+    latency_ms = int((time.perf_counter() - t0) * 1000)
+    if LAST_AI_DIAGNOSTIC.get("engine") == "gemini" and extracted:
+        return {
+            "ok": True,
+            "engine": "gemini",
+            "model": settings.GEMINI_MODEL,
+            "api_key_configured": True,
+            "latency_ms": latency_ms,
+            "sample_text": probe,
+            "transcript": transcript,
+            "extracted": extracted,
+            "error": None,
+        }
+    return {
+        "ok": False,
+        "engine": "deterministic_fallback",
+        "model": settings.GEMINI_MODEL,
+        "api_key_configured": True,
+        "latency_ms": latency_ms,
+        "sample_text": probe,
+        "extracted": _heuristic_extract(probe, dummy),
+        "error": LAST_AI_DIAGNOSTIC.get("last_error") or "Gemini no devolvió datos válidos",
+    }
 
 
 def _merge_extracted(booking: Booking, customer: Customer, data: dict[str, Any]) -> None:

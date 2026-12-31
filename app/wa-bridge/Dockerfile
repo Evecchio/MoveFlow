@@ -1,11 +1,16 @@
-FROM node:22-alpine
+FROM node:20-slim
 
-WORKDIR /app
+ENV NODE_ENV=production \
+    TZ=America/Argentina/Buenos_Aires
 
-COPY package.json ./
-RUN npm install --omit=dev
+WORKDIR /app/wa-bridge
 
-COPY index.js ./
+COPY package*.json ./
+RUN npm ci --omit=dev || npm install --omit=dev
+
+COPY . .
+
+RUN mkdir -p /app/data/wa_auth
 
 EXPOSE 3001
 
