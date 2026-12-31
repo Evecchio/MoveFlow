@@ -197,6 +197,16 @@ if (-not $SkipGradle) {
     $SdkEscaped = $SdkDir.Replace('\', '\\').Replace(':', '\:')
     "sdk.dir=$SdkEscaped" | Set-Content -Path (Join-Path $ProjectDir "local.properties") -Encoding ascii
 
+    # Más memoria para R8 y menos GC thrashing en Windows
+    $GradleProps = Join-Path $ProjectDir "gradle.properties"
+    $propsContent = if (Test-Path $GradleProps) { Get-Content $GradleProps -Raw } else { "" }
+    if ($propsContent -match 'org\.gradle\.jvmargs=') {
+        $propsContent = $propsContent -replace 'org\.gradle\.jvmargs=.*', 'org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m'
+    } else {
+        $propsContent += "`norg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m`n"
+    }
+    [IO.File]::WriteAllText($GradleProps, $propsContent, [Text.UTF8Encoding]::new($false))
+
     Write-Host "==> Compilando APK con Gradle (assembleRelease)..." -ForegroundColor Cyan
     Push-Location $ProjectDir
     try {
