@@ -193,7 +193,7 @@ fun ServerSetupScreen(
                                     cm.setPrimaryClip(ClipData.newPlainText("MoveFlow Installer", oneLiner))
                                     scope.launch { snackbar.showSnackbar("Comando copiado al portapapeles") }
                                 },
-                                modifier = Modifier.fillMaxWidth().height(42.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -337,12 +337,12 @@ fun ServerSetupScreen(
 
                             OutlinedButton(
                                 onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(provider.tokenUrl))) },
-                                modifier = Modifier.fillMaxWidth().height(42.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Abrir panel de ${if (provider == CloudProvider.HETZNER) "Hetzner" else "DigitalOcean"} para generar Token")
+                                Text("Generar Token en ${if (provider == CloudProvider.HETZNER) "Hetzner" else "DigitalOcean"}")
                             }
 
                             OutlinedTextField(

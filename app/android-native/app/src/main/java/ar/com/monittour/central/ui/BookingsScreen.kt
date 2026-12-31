@@ -198,16 +198,14 @@ private fun BookingCard(
                     booking.customerName,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    lineHeight = 19.sp
                 )
                 Text(
                     "#${booking.id} · ${statusLabel(booking.status)}",
                     color = statusColor(booking.status),
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    lineHeight = 16.sp
                 )
             }
             Text(

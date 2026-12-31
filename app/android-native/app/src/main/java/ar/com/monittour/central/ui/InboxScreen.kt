@@ -80,8 +80,7 @@ fun InboxScreen(
                                 cust.name,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 19.sp,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -94,10 +93,9 @@ fun InboxScreen(
                         }
                         Text(
                             cust.lastMessage?.content ?: "Sin mensajes",
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
                         )
                     }
                     // Borrado rápido directo desde la lista (primer nivel)
@@ -171,7 +169,7 @@ private fun CustomerChatView(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
                 }
                 Column {
-                    Text(customer.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(customer.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 19.sp)
                     Text(
                         customer.phone ?: customer.channel,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

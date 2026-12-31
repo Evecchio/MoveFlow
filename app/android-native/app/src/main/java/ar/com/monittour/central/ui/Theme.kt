@@ -257,19 +257,20 @@ fun SegmentedBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(38.dp)
+                        .heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent)
-                        .clickable { onSelect(id) },
+                        .clickable { onSelect(id) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        textAlign = TextAlign.Center
                     )
                 }
             }

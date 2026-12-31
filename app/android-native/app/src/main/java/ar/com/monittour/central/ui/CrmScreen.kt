@@ -217,13 +217,13 @@ private fun CrmDirectoryView(
                         ) {
                             BrandLogoBox(companyName = cust.name, logoUrl = null, size = 42.dp, cornerRadius = 12.dp)
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(cust.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(cust.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 19.sp)
                                 val sub = listOfNotNull(
                                     cust.company.ifBlank { null },
                                     cust.phone?.let { "+$it" }
                                 ).joinToString(" · ")
                                 if (sub.isNotBlank()) {
-                                    Text(sub, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(sub, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
                                 }
                                 Text(
                                     "${cust.tripsCount} viajes · ${cust.formattedSpent}" + (cust.avgRating?.let { " · ★$it" } ?: ""),
@@ -386,13 +386,12 @@ private fun CustomerProfileScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     "#${b.id} · ${b.pickupAddress ?: "Origen"} → ${b.destination ?: "Destino"}",
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    lineHeight = 17.sp
                                 )
                                 Text(
                                     "${b.status} · ${b.pickupDatetime ?: "Sin fecha"}",
@@ -507,10 +506,10 @@ private fun CrmOverviewView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             BrandLogoBox(companyName = tc.name, logoUrl = null, size = 34.dp, cornerRadius = 10.dp)
                             Column {
-                                Text(tc.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(tc.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp)
                                 Text("${tc.tripsCount} viajes", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             }
                         }
@@ -526,7 +525,7 @@ private fun CrmOverviewView(
 @Composable
 private fun KpiMiniCard(label: String, value: String, modifier: Modifier = Modifier) {
     MoveFlowCard(modifier = modifier) {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 15.sp)
+        Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.primary)
     }
 }

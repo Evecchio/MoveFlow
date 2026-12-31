@@ -297,9 +297,8 @@ private fun MainShell(
                             Text(
                                 branding.name,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontSize = 15.sp,
+                                lineHeight = 18.sp
                             )
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Box(
