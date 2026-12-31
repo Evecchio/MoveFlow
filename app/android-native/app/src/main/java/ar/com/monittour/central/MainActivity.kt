@@ -1,34 +1,41 @@
 package ar.com.monittour.central
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import ar.com.monittour.central.ui.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* manejado por el sistema */ }
+    ) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,8 +48,19 @@ class MainActivity : ComponentActivity() {
             var darkMode by remember { mutableStateOf(store.darkMode) }
             var bgNotify by remember { mutableStateOf(store.bgNotifyEnabled) }
             var token by remember { mutableStateOf(store.token) }
+            var branding by remember { mutableStateOf(store.loadCachedBranding()) }
 
-            MonitTourTheme(darkTheme = darkMode) {
+            // Actualizar color e íconos de la barra de estado y navegación según Modo Oscuro / Claro
+            SideEffect {
+                val barColor = if (darkMode) 0xFF0B1120.toInt() else 0xFFFFFFFF.toInt()
+                window.statusBarColor = barColor
+                window.navigationBarColor = barColor
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !darkMode
+                controller.isAppearanceLightNavigationBars = !darkMode
+            }
+
+            MoveFlowTheme(darkTheme = darkMode, accentHex = branding.accentColor) {
                 if (token.isBlank()) {
                     var loading by remember { mutableStateOf(false) }
                     var error by remember { mutableStateOf<String?>(null) }
@@ -52,18 +70,40 @@ class MainActivity : ComponentActivity() {
                         initialEmail = store.email,
                         loading = loading,
                         error = error,
+                        onPreviewAccent = { hex -> branding = branding.copy(accentColor = hex) },
                         onLogin = { email, password ->
                             scope.launch {
                                 loading = true
                                 error = null
                                 try {
-                                    val newToken = api.login(email, password)
+                                    val (newToken, tenant) = api.login(email, password)
                                     store.email = email
                                     store.token = newToken
+                                    store.saveBranding(tenant)
+                                    branding = tenant
                                     token = newToken
                                     if (bgNotify) LiveSyncService.start(this@MainActivity)
                                 } catch (e: Exception) {
                                     error = e.message ?: "No se pudo iniciar sesión"
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        },
+                        onRegister = { company, email, password, accent ->
+                            scope.launch {
+                                loading = true
+                                error = null
+                                try {
+                                    val (newToken, tenant) = api.registerTenant(company, email, password, accent)
+                                    store.email = email
+                                    store.token = newToken
+                                    store.saveBranding(tenant)
+                                    branding = tenant
+                                    token = newToken
+                                    if (bgNotify) LiveSyncService.start(this@MainActivity)
+                                } catch (e: Exception) {
+                                    error = e.message ?: "No se pudo crear la empresa"
                                 } finally {
                                     loading = false
                                 }
@@ -79,6 +119,11 @@ class MainActivity : ComponentActivity() {
                     MainShell(
                         api = api,
                         token = token,
+                        branding = branding,
+                        onBrandingUpdated = {
+                            branding = it
+                            store.saveBranding(it)
+                        },
                         darkMode = darkMode,
                         bgNotifyEnabled = bgNotify,
                         onToggleDarkMode = {
@@ -96,6 +141,7 @@ class MainActivity : ComponentActivity() {
                         onSessionExpired = {
                             LiveSyncService.stop(this@MainActivity)
                             store.clearSession()
+                            branding = TenantBranding()
                             token = ""
                         }
                     )
@@ -122,6 +168,8 @@ class MainActivity : ComponentActivity() {
 private fun MainShell(
     api: MonitApi,
     token: String,
+    branding: TenantBranding,
+    onBrandingUpdated: (TenantBranding) -> Unit,
     darkMode: Boolean,
     bgNotifyEnabled: Boolean,
     onToggleDarkMode: (Boolean) -> Unit,
@@ -129,6 +177,7 @@ private fun MainShell(
     onInstallApk: suspend (String) -> Unit,
     onSessionExpired: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
@@ -136,6 +185,7 @@ private fun MainShell(
     var bookings by remember { mutableStateOf<List<BookingItem>>(emptyList()) }
     var customers by remember { mutableStateOf<List<CustomerItem>>(emptyList()) }
     var drivers by remember { mutableStateOf<List<DriverItem>>(emptyList()) }
+    var integrations by remember { mutableStateOf<List<IntegrationItem>>(emptyList()) }
     var health by remember { mutableStateOf<HealthInfo?>(null) }
     var settings by remember { mutableStateOf<AdminSettingsInfo?>(null) }
     var appVersion by remember { mutableStateOf<AppVersionInfo?>(null) }
@@ -145,6 +195,23 @@ private fun MainShell(
     var refreshing by remember { mutableStateOf(false) }
     var updatingApk by remember { mutableStateOf(false) }
 
+    val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("No se pudo leer la imagen")
+                    api.uploadLogo(token, bytes)
+                }.onSuccess { updated ->
+                    onBrandingUpdated(updated)
+                    snackbar.showSnackbar("Logo actualizado")
+                }.onFailure {
+                    snackbar.showSnackbar(it.message ?: "Error al subir logo")
+                }
+            }
+        }
+    }
+
     suspend fun refreshAll(silent: Boolean = false) {
         if (!silent) refreshing = true
         try {
@@ -153,6 +220,8 @@ private fun MainShell(
             drivers = api.getDrivers(token)
             health = api.getHealth()
             settings = api.getSettings(token)
+            runCatching { api.getBranding(token) }.getOrNull()?.let { onBrandingUpdated(it) }
+            runCatching { api.getIntegrations(token) }.getOrNull()?.let { integrations = it }
             appVersion = runCatching { api.getAppVersion() }.getOrNull()
             selectedCustomer?.let { cur ->
                 val (updatedCust, msgs) = api.getCustomerMessages(token, cur.id)
@@ -177,33 +246,28 @@ private fun MainShell(
     }
 
     LaunchedEffect(Unit) {
-        LiveEventBus.events.collect {
-            refreshAll(silent = true)
-        }
+        LiveEventBus.events.collect { refreshAll(silent = true) }
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("MT", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                        }
+                        BrandLogoBox(companyName = branding.name, logoUrl = branding.logoUrl, size = 34.dp, cornerRadius = 10.dp)
                         Column {
-                            Text("Monit Tour", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text(
+                                branding.name,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Box(
                                     modifier = Modifier
@@ -221,57 +285,28 @@ private fun MainShell(
                 },
                 actions = {
                     IconButton(onClick = { scope.launch { refreshAll() } }) {
-                        if (refreshing) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
-                        }
+                        if (refreshing) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
                     }
                     IconButton(onClick = { onToggleDarkMode(!darkMode) }) {
-                        Icon(
-                            if (darkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = "Cambiar tema"
-                        )
+                        Icon(if (darkMode) Icons.Default.LightMode else Icons.Default.DarkMode, contentDescription = "Tema")
                     }
                 }
             )
         },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = activeTab == 0,
-                    onClick = { activeTab = 0 },
-                    icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                    label = { Text("Acción") }
-                )
-                NavigationBarItem(
-                    selected = activeTab == 1,
-                    onClick = { activeTab = 1 },
-                    icon = { Icon(Icons.Default.Forum, contentDescription = null) },
-                    label = { Text("Bandeja") }
-                )
-                NavigationBarItem(
-                    selected = activeTab == 2,
-                    onClick = { activeTab = 2 },
-                    icon = { Icon(Icons.Default.DirectionsCar, contentDescription = null) },
-                    label = { Text("Choferes") }
-                )
-                NavigationBarItem(
-                    selected = activeTab == 3,
-                    onClick = { activeTab = 3 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    label = { Text("Ajustes") }
-                )
+                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("Acción") })
+                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = { Icon(Icons.Default.Forum, null) }, label = { Text("Bandeja") })
+                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = { Icon(Icons.Default.DirectionsCar, null) }, label = { Text("Choferes") })
+                NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Ajustes") })
             }
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
             val ver = appVersion
             if (ver != null && ver.available && ver.versionCode > BuildConfig.VERSION_CODE) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,18 +323,12 @@ private fun MainShell(
                             onClick = {
                                 scope.launch {
                                     updatingApk = true
-                                    try {
-                                        onInstallApk(ver.apkUrl)
-                                    } catch (e: Exception) {
-                                        snackbar.showSnackbar(e.message ?: "Error al actualizar")
-                                    } finally {
-                                        updatingApk = false
-                                    }
+                                    runCatching { onInstallApk(ver.apkUrl) }
+                                        .onFailure { snackbar.showSnackbar(it.message ?: "Error al actualizar") }
+                                    updatingApk = false
                                 }
                             }
-                        ) {
-                            Text(if (updatingApk) "Bajando…" else "Actualizar")
-                        }
+                        ) { Text(if (updatingApk) "Bajando…" else "Actualizar") }
                     }
                 }
             }
@@ -311,41 +340,36 @@ private fun MainShell(
                     onApprove = { id, price, note ->
                         scope.launch {
                             runCatching { api.approveBooking(token, id, price, note) }
-                                .onSuccess {
-                                    snackbar.showSnackbar("Presupuesto enviado al pasajero")
-                                    refreshAll(silent = true)
-                                }
+                                .onSuccess { snackbar.showSnackbar("Presupuesto enviado"); refreshAll(silent = true) }
                                 .onFailure { snackbar.showSnackbar(it.message ?: "Error al aprobar") }
                         }
                     },
                     onReject = { id ->
                         scope.launch {
                             runCatching { api.rejectBooking(token, id) }
-                                .onSuccess {
-                                    snackbar.showSnackbar("Solicitud rechazada")
-                                    refreshAll(silent = true)
-                                }
+                                .onSuccess { snackbar.showSnackbar("Solicitud rechazada"); refreshAll(silent = true) }
                                 .onFailure { snackbar.showSnackbar(it.message ?: "Error al rechazar") }
                         }
                     },
                     onDispatch = { id, drvId ->
                         scope.launch {
                             runCatching { api.dispatchDriver(token, id, drvId) }
-                                .onSuccess {
-                                    snackbar.showSnackbar("Chofer notificado")
-                                    refreshAll(silent = true)
-                                }
+                                .onSuccess { snackbar.showSnackbar("Chofer notificado"); refreshAll(silent = true) }
                                 .onFailure { snackbar.showSnackbar(it.message ?: "Error al despachar") }
+                        }
+                    },
+                    onDeleteBooking = { id ->
+                        scope.launch {
+                            runCatching { api.deleteBooking(token, id) }
+                                .onSuccess { snackbar.showSnackbar("Traslado eliminado"); refreshAll(silent = true) }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo eliminar") }
                         }
                     },
                     onOpenCustomerChat = { custId ->
                         activeTab = 1
                         scope.launch {
                             runCatching { api.getCustomerMessages(token, custId) }
-                                .onSuccess { (c, msgs) ->
-                                    selectedCustomer = c
-                                    activeMessages = msgs
-                                }
+                                .onSuccess { (c, msgs) -> selectedCustomer = c; activeMessages = msgs }
                         }
                     }
                 )
@@ -358,10 +382,7 @@ private fun MainShell(
                         selectedCustomer = cust
                         scope.launch {
                             runCatching { api.getCustomerMessages(token, cust.id) }
-                                .onSuccess { (c, msgs) ->
-                                    selectedCustomer = c
-                                    activeMessages = msgs
-                                }
+                                .onSuccess { (c, msgs) -> selectedCustomer = c; activeMessages = msgs }
                         }
                     },
                     onBackToList = { selectedCustomer = null },
@@ -385,6 +406,18 @@ private fun MainShell(
                                     refreshAll(silent = true)
                                 }
                         }
+                    },
+                    onDeleteCustomer = { custId ->
+                        scope.launch {
+                            runCatching { api.deleteCustomer(token, custId) }
+                                .onSuccess {
+                                    selectedCustomer = null
+                                    activeMessages = emptyList()
+                                    snackbar.showSnackbar("Conversación eliminada")
+                                    refreshAll(silent = true)
+                                }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo eliminar") }
+                        }
                     }
                 )
 
@@ -393,22 +426,104 @@ private fun MainShell(
                     onCreateDriver = { name, phone, vt, model, plate ->
                         scope.launch {
                             runCatching { api.createDriver(token, name, phone, vt, model, plate) }
-                                .onSuccess {
-                                    snackbar.showSnackbar("Chofer agregado")
-                                    refreshAll(silent = true)
-                                }
+                                .onSuccess { snackbar.showSnackbar("Chofer agregado"); refreshAll(silent = true) }
                                 .onFailure { snackbar.showSnackbar(it.message ?: "Error al guardar chofer") }
+                        }
+                    },
+                    onDeleteDriver = { drvId ->
+                        scope.launch {
+                            runCatching { api.deleteDriver(token, drvId) }
+                                .onSuccess { snackbar.showSnackbar("Chofer eliminado"); refreshAll(silent = true) }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo eliminar") }
                         }
                     }
                 )
 
                 3 -> SettingsScreen(
+                    branding = branding,
                     health = health,
                     settings = settings,
+                    integrations = integrations,
                     darkMode = darkMode,
                     bgNotifyEnabled = bgNotifyEnabled,
                     appVersion = appVersion,
                     updatingApk = updatingApk,
+                    onSaveBranding = { name, color ->
+                        scope.launch {
+                            runCatching { api.updateBranding(token, name, color) }
+                                .onSuccess { onBrandingUpdated(it); snackbar.showSnackbar("Marca actualizada") }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al guardar marca") }
+                        }
+                    },
+                    onPickLogo = { logoPicker.launch("image/*") },
+                    onCreateBrandedShortcut = {
+                        scope.launch {
+                            val ok = requestBrandedHomeShortcut(context, branding.name, branding.logoUrl)
+                            snackbar.showSnackbar(if (ok) "Acceso directo enviado al inicio" else "Tu lanzador no admite accesos directos fijados")
+                        }
+                    },
+                    onSaveIntegration = { provider, enabled, cfg ->
+                        scope.launch {
+                            runCatching { api.saveIntegration(token, provider, enabled, cfg) }
+                                .onSuccess { snackbar.showSnackbar("Integración guardada cifrada"); refreshAll(silent = true) }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al guardar") }
+                        }
+                    },
+                    onTestIntegration = { provider ->
+                        scope.launch {
+                            runCatching { api.testIntegration(token, provider) }
+                                .onSuccess { (_, detail) -> snackbar.showSnackbar(detail.ifBlank { "Prueba completada" }) }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al probar") }
+                        }
+                    },
+                    onDeleteIntegration = { provider ->
+                        scope.launch {
+                            runCatching { api.deleteIntegration(token, provider) }
+                                .onSuccess { snackbar.showSnackbar("Credencial eliminada"); refreshAll(silent = true) }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al quitar") }
+                        }
+                    },
+                    onExportData = {
+                        scope.launch {
+                            runCatching {
+                                val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+                                val zipFile = api.downloadExportZip(token, File(dir, "moveflow_export.zip"))
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", zipFile)
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/zip"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(share, "Guardar respaldo MoveFlow"))
+                            }.onFailure { snackbar.showSnackbar(it.message ?: "Error al exportar") }
+                        }
+                    },
+                    onPurgeOlder = { days ->
+                        scope.launch {
+                            runCatching { api.purgeData(token, "older_than_days", days = days) }
+                                .onSuccess { snackbar.showSnackbar("Historial antiguo eliminado"); refreshAll(silent = true) }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al purgar") }
+                        }
+                    },
+                    onPurgeAllActivity = { confirm ->
+                        scope.launch {
+                            runCatching { api.purgeData(token, "all_activity", confirmName = confirm) }
+                                .onSuccess {
+                                    selectedCustomer = null
+                                    activeMessages = emptyList()
+                                    snackbar.showSnackbar("Actividad vaciada correctamente")
+                                    refreshAll(silent = true)
+                                }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al vaciar") }
+                        }
+                    },
+                    onDeleteTenant = { confirm ->
+                        scope.launch {
+                            runCatching { api.deleteTenant(token, confirm) }
+                                .onSuccess { onSessionExpired() }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo eliminar") }
+                        }
+                    },
                     onToggleDarkMode = onToggleDarkMode,
                     onToggleBgNotify = onToggleBgNotify,
                     onToggleCentral = { enabled ->
@@ -427,13 +542,9 @@ private fun MainShell(
                         val url = appVersion?.apkUrl ?: return@SettingsScreen
                         scope.launch {
                             updatingApk = true
-                            try {
-                                onInstallApk(url)
-                            } catch (e: Exception) {
-                                snackbar.showSnackbar(e.message ?: "Error al descargar")
-                            } finally {
-                                updatingApk = false
-                            }
+                            runCatching { onInstallApk(url) }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al descargar") }
+                            updatingApk = false
                         }
                     },
                     onLogout = onSessionExpired

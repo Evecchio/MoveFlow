@@ -48,3 +48,16 @@ Este documento registra el **por qué** detrás de las decisiones clave del proy
   - Compilar y firmar con keystore propio vía `scripts/build_android_apk.ps1`, sirviendo `/app`, `/app/monit-tour.apk` y `/api/app/version` desde el backend FastAPI con actualización in-app mediante `FileProvider`.
   - En iOS mantener la instalación PWA vía Safari ("Agregar a pantalla de inicio").
 - **Consecuencias:** Experiencia 100% nativa (cero Chrome, cero zoom de navegador, notificaciones nativas 24/7 sin Google Services) y despliegue reproducible en 1 comando.
+
+---
+
+## ADR-005: Evolución a **MoveFlow** (`com.moveflow.app`) — SaaS Multi-Empresa con Marca Blanca en Vivo, BYOK Cifrado y Borrado Libre
+- **Estado:** Aceptada
+- **Fecha:** 2026-12-31
+- **Contexto:** Se busca estandarizar la app como producto reutilizable para múltiples empresas de traslados/logística sin intervención manual del proveedor: cada empresa instala una única app estándar (**MoveFlow**), personaliza su marca visible en el uso diario, carga sus propias claves de servicios consumibles y puede exportar o borrar libremente sus datos.
+- **Decisión:**
+  - Aislar el backend por `tenant_id` (`tenants`, `tenant_integrations` + migración automática de Monit Tour a `tenant_id = 1`) con registro autogestionado (`POST /api/auth/register-tenant`) y WebSocket aislado por empresa.
+  - Almacenar credenciales BYOK (`gemini`, `whatsapp`, `telegram`, `flights`, `reviews`) cifradas con Fernet (`app/backend/services/vault.py`), exponiendo solo máscaras (`••••1234`) y prueba en vivo.
+  - Habilitar borrado libre puntual (`DELETE` en reservas, clientes, mensajes, choferes, tarifas), exportación `.zip` y purga masiva / baja de empresa con doble confirmación.
+  - En la app Android nativa (`com.moveflow.app`), aplicar tema dinámico de marca blanca (nombre, logo subido desde galería, color con contraste WCAG automático y acceso directo fijado en el inicio con el logo propio).
+- **Consecuencias:** Un único APK estándar para todos los clientes, cero costos variables absorbidos por la plataforma, cumplimiento de privacidad por diseño y operación ininterrumpida de Monit Tour como empresa #1.

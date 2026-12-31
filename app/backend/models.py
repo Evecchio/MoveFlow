@@ -20,13 +20,39 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class Tenant(Base):
+    __tablename__ = "tenants"
+
+    id = Column(Integer, primary_key=True, index=True)
+    slug = Column(String(80), unique=True, nullable=False, index=True)
+    name = Column(String(140), nullable=False)
+    logo_url = Column(String(500), nullable=True)
+    accent_color = Column(String(16), nullable=False, default="#22C55E")
+    currency = Column(String(10), nullable=False, default="ARS")
+    timezone = Column(String(64), nullable=False, default="America/Argentina/Buenos_Aires")
+    plan_status = Column(String(24), nullable=False, default="active")  # trial | active | suspended
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class TenantIntegration(Base):
+    __tablename__ = "tenant_integrations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(40), nullable=False, index=True)  # gemini | whatsapp | telegram | flights | reviews
+    enabled = Column(Boolean, nullable=False, default=True)
+    config_encrypted = Column(Text, nullable=False, default="")
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, default=1, index=True)
     email = Column(String(255), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
-    role = Column(String(50), nullable=False, default="admin")  # admin | operador
+    role = Column(String(50), nullable=False, default="admin")  # superadmin | owner | admin | operador
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -34,6 +60,7 @@ class PricingRule(Base):
     __tablename__ = "pricing_rules"
 
     id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, default=1, index=True)
     zone_or_service = Column(String(120), nullable=False, index=True)
     vehicle_type = Column(String(50), nullable=False, index=True)  # auto | minivan | combi_19
     base_price = Column(Float, nullable=False, default=0.0)
@@ -46,6 +73,7 @@ class Driver(Base):
     __tablename__ = "drivers"
 
     id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, default=1, index=True)
     name = Column(String(120), nullable=False)
     phone = Column(String(50), nullable=True)
     telegram_chat_id = Column(String(80), nullable=True)
@@ -63,6 +91,7 @@ class Customer(Base):
     __tablename__ = "customers"
 
     id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, default=1, index=True)
     session_id = Column(String(120), unique=True, nullable=False, index=True)
     name = Column(String(120), nullable=True)
     phone = Column(String(50), nullable=True, index=True)
@@ -95,6 +124,7 @@ class Booking(Base):
     __tablename__ = "bookings"
 
     id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, default=1, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id", ondelete="CASCADE"), nullable=False, index=True)
     # nueva_consulta | esperando_aprobacion | confirmada | en_curso | finalizada | cancelada
     status = Column(String(40), nullable=False, default="nueva_consulta", index=True)
@@ -154,6 +184,7 @@ class PushSubscription(Base):
     __tablename__ = "push_subscriptions"
 
     id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, default=1, index=True)
     endpoint = Column(Text, unique=True, nullable=False)
     p256dh = Column(String(255), nullable=False)
     auth = Column(String(255), nullable=False)

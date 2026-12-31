@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,7 +31,8 @@ fun InboxScreen(
     onSelectCustomer: (CustomerItem) -> Unit,
     onBackToList: () -> Unit,
     onSendReply: (customerId: Int, text: String) -> Unit,
-    onToggleAi: (customerId: Int) -> Unit
+    onToggleAi: (customerId: Int) -> Unit,
+    onDeleteCustomer: (customerId: Int) -> Unit
 ) {
     if (selectedCustomer != null) {
         CustomerChatView(
@@ -38,7 +40,8 @@ fun InboxScreen(
             messages = messages,
             onBack = onBackToList,
             onSend = { text -> onSendReply(selectedCustomer.id, text) },
-            onToggleAi = { onToggleAi(selectedCustomer.id) }
+            onToggleAi = { onToggleAi(selectedCustomer.id) },
+            onDelete = { onDeleteCustomer(selectedCustomer.id) }
         )
         return
     }
@@ -96,9 +99,11 @@ private fun CustomerChatView(
     messages: List<ChatMessageItem>,
     onBack: () -> Unit,
     onSend: (String) -> Unit,
-    onToggleAi: () -> Unit
+    onToggleAi: () -> Unit,
+    onDelete: () -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
@@ -129,14 +134,39 @@ private fun CustomerChatView(
                     )
                 }
             }
-            TextButton(onClick = onToggleAi) {
-                Text(
-                    if (customer.aiPaused) "Reanudar IA" else "Pausar IA",
-                    color = if (customer.aiPaused) MonitGreen else MonitAmber,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onToggleAi) {
+                    Text(
+                        if (customer.aiPaused) "Reanudar IA" else "Pausar IA",
+                        color = if (customer.aiPaused) MonitGreen else MonitAmber,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                }
+                IconButton(onClick = { confirmDelete = true }) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Borrar chat", tint = MaterialTheme.colorScheme.error)
+                }
             }
+        }
+
+        if (confirmDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("Eliminar conversación") },
+                text = { Text("Se borrará a ${customer.name}, sus mensajes y reservas asociadas. Esta acción no se puede deshacer.") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            confirmDelete = false
+                            onDelete()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) { Text("Eliminar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") }
+                }
+            )
         }
 
         LazyColumn(

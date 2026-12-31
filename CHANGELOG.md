@@ -5,6 +5,10 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ## [Unreleased]
 ### Agregado
+- **MoveFlow (`com.moveflow.app`) — Plataforma SaaS Multi-Empresa con Marca Blanca en Vivo, BYOK y Borrado Libre (v1.0.1):**
+  - Backend multi-tenant (`models.py`, `seed.py`, `services/vault.py`, `services/moveflow_router.py`): aislamiento estricto por `tenant_id`, registro autogestionado (`/api/auth/register-tenant`), branding dinámico + subida de logo (`/api/admin/branding*`), integraciones BYOK cifradas con Fernet (`/api/admin/integrations*`), exportación `.zip` + borrado puntual y masivo (`/api/admin/data/*`) y control Superadmin. Monit Tour migrado automáticamente a `tenant_id = 1`.
+  - App Android 100% nativa Kotlin + Jetpack Compose (`com.moveflow.app`): onboarding de empresa, marca blanca dinámica (logo, nombre, color con contraste WCAG y acceso directo fijado en inicio con logo propio), pantallas de Mi Marca, Servicios BYOK y Datos/Privacidad.
+  - Auditoría visual completa UX/UI vía ADB en Samsung Galaxy S22 (10 capturas Dark/Light): corregida visibilidad de barra de estado/navegación en Modo Claro, color dinámico de marca en chips y barra inferior (`secondaryContainer`), iniciales CamelCase (`MF`), centrado vertical del Login, preview en vivo de color en registro y alineación de botones.
 - **App Android 100% Nativa en Kotlin + Jetpack Compose (Material 3) sin Chrome ni Google Play (`app/android-native/`):**
   - Interfaz nativa completa: Login, Tablero/Acción (aprobación, rechazo y despacho en 1 toque), Bandeja en vivo por WebSocket con toggle de IA, Choferes (lista + alta rápida) y Ajustes (switches en vivo de Central 24/7 y Doble Control, modo oscuro/claro).
   - Servicio nativo en segundo plano (`LiveSyncService`) con WebSocket persistente y notificaciones nativas de Android (`NotificationManager`) sin depender de Google Play Services ni Firebase.

@@ -6,15 +6,15 @@ plugins {
 
 val apiBaseUrl: String = (project.findProperty("MONIT_API_BASE_URL") as String?)
     ?: "https://35.209.247.65.nip.io"
-val appVerCode: Int = (project.findProperty("MONIT_VERSION_CODE") as String?)?.toIntOrNull() ?: 3
-val appVerName: String = (project.findProperty("MONIT_VERSION_NAME") as String?) ?: "2.0.0"
+val appVerCode: Int = (project.findProperty("MONIT_VERSION_CODE") as String?)?.toIntOrNull() ?: 1
+val appVerName: String = (project.findProperty("MONIT_VERSION_NAME") as String?) ?: "1.0.0"
 
 android {
     namespace = "ar.com.monittour.central"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "ar.com.monittour.central"
+        applicationId = "com.moveflow.app"
         minSdk = 24
         targetSdk = 35
         versionCode = appVerCode

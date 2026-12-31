@@ -3,10 +3,12 @@ package ar.com.monittour.central
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -58,10 +60,123 @@ class MonitApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
         }
     }
 
-    suspend fun login(email: String, password: String): String {
+    suspend fun login(email: String, password: String): Pair<String, TenantBranding> {
         val payload = JSONObject().put("email", email).put("password", password)
         val res = requestJson("POST", "/api/auth/login", body = payload)
-        return res.getString("access_token")
+        val tok = res.getString("access_token")
+        val tenant = JsonParsers.parseTenant(res.optJSONObject("tenant"))
+        return tok to tenant
+    }
+
+    suspend fun registerTenant(
+        companyName: String,
+        email: String,
+        password: String,
+        accentColor: String,
+        currency: String = "ARS"
+    ): Pair<String, TenantBranding> {
+        val payload = JSONObject()
+            .put("company_name", companyName)
+            .put("email", email)
+            .put("password", password)
+            .put("accent_color", accentColor)
+            .put("currency", currency)
+        val res = requestJson("POST", "/api/auth/register-tenant", body = payload)
+        val tok = res.getString("access_token")
+        val tenant = JsonParsers.parseTenant(res.optJSONObject("tenant"))
+        return tok to tenant
+    }
+
+    suspend fun getBranding(token: String): TenantBranding =
+        JsonParsers.parseTenant(requestJson("GET", "/api/admin/branding", token = token))
+
+    suspend fun updateBranding(token: String, name: String?, accentColor: String?, currency: String? = null): TenantBranding {
+        val payload = JSONObject()
+        if (!name.isNullOrBlank()) payload.put("name", name.trim())
+        if (!accentColor.isNullOrBlank()) payload.put("accent_color", accentColor.trim())
+        if (!currency.isNullOrBlank()) payload.put("currency", currency.trim())
+        return JsonParsers.parseTenant(requestJson("PUT", "/api/admin/branding", token = token, body = payload))
+    }
+
+    suspend fun uploadLogo(token: String, bytes: ByteArray, fileName: String = "logo.png"): TenantBranding =
+        withContext(Dispatchers.IO) {
+            val body = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("file", fileName, bytes.toRequestBody("image/png".toMediaType()))
+                .build()
+            val req = Request.Builder()
+                .url("$baseUrl/api/admin/branding/logo")
+                .header("Authorization", "Bearer $token")
+                .post(body)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IOException("No se pudo subir el logo (HTTP ${resp.code})")
+                JsonParsers.parseTenant(JSONObject(raw))
+            }
+        }
+
+    suspend fun getIntegrations(token: String): List<IntegrationItem> {
+        val res = requestJson("GET", "/api/admin/integrations", token = token)
+        return JsonParsers.mapArray(res.optJSONArray("integrations"), JsonParsers::parseIntegration)
+    }
+
+    suspend fun saveIntegration(token: String, provider: String, enabled: Boolean, config: Map<String, String>): IntegrationItem {
+        val cfgObj = JSONObject()
+        config.forEach { (k, v) -> cfgObj.put(k, v) }
+        val payload = JSONObject()
+            .put("provider", provider)
+            .put("enabled", enabled)
+            .put("config", cfgObj)
+        return JsonParsers.parseIntegration(requestJson("PUT", "/api/admin/integrations", token = token, body = payload))
+    }
+
+    suspend fun testIntegration(token: String, provider: String): Pair<Boolean, String> {
+        val res = requestJson("POST", "/api/admin/integrations/test/$provider", token = token)
+        return res.optBoolean("ok", false) to res.optString("detail", "")
+    }
+
+    suspend fun deleteIntegration(token: String, provider: String) {
+        requestJson("DELETE", "/api/admin/integrations/$provider", token = token)
+    }
+
+    suspend fun deleteBooking(token: String, bookingId: Int) {
+        requestJson("DELETE", "/api/admin/bookings/$bookingId", token = token)
+    }
+
+    suspend fun deleteCustomer(token: String, customerId: Int) {
+        requestJson("DELETE", "/api/admin/customers/$customerId", token = token)
+    }
+
+    suspend fun deleteDriver(token: String, driverId: Int) {
+        requestJson("DELETE", "/api/admin/drivers/$driverId", token = token)
+    }
+
+    suspend fun purgeData(token: String, scope: String, days: Int = 30, confirmName: String = ""): JSONObject {
+        val payload = JSONObject()
+            .put("scope", scope)
+            .put("days", days)
+            .put("confirm_name", confirmName)
+        return requestJson("POST", "/api/admin/data/purge", token = token, body = payload)
+    }
+
+    suspend fun deleteTenant(token: String, confirmName: String) {
+        val payload = JSONObject().put("confirm_name", confirmName)
+        requestJson("DELETE", "/api/admin/tenant", token = token, body = payload)
+    }
+
+    suspend fun downloadExportZip(token: String, destFile: File): File = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/admin/data/export")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("No se pudo exportar (HTTP ${resp.code})")
+            val body = resp.body ?: throw IOException("Respuesta vacía")
+            destFile.outputStream().use { out -> body.byteStream().copyTo(out) }
+        }
+        destFile
     }
 
     suspend fun getHealth(): HealthInfo =

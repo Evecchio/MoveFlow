@@ -9,13 +9,13 @@ param(
     [string]$Domain = "35.209.247.65.nip.io",
 
     [Parameter(Mandatory = $false)]
-    [string]$VersionName = "2.0.0",
+    [string]$VersionName = "1.0.0",
 
     [Parameter(Mandatory = $false)]
-    [int]$VersionCode = 3,
+    [int]$VersionCode = 1,
 
     [Parameter(Mandatory = $false)]
-    [string]$Notes = "App Android 100% nativa (sin Chrome).",
+    [string]$Notes = "MoveFlow — App nativa multi-empresa con marca blanca, servicios BYOK y borrado libre.",
 
     [switch]$Install
 )
@@ -29,7 +29,7 @@ $DataAndroidDir = Join-Path $RepoRoot "app\data\android"
 $BackupsDir = Join-Path $RepoRoot "app\backups"
 $KeystorePath = Join-Path $KeyDir "monit-tour-release.jks"
 $SigningEnvPath = Join-Path $KeyDir ".signing.env"
-$PackageId = "ar.com.monittour.central"
+$PackageId = "com.moveflow.app"
 $KeyAlias = "monittour"
 
 New-Item -ItemType Directory -Force -Path $DataAndroidDir | Out-Null
@@ -120,8 +120,8 @@ $ReleaseDir = Join-Path $NativeDir "app\build\outputs\apk\release"
 $BuiltApk = Get-ChildItem $ReleaseDir -Filter "*.apk" | Select-Object -First 1
 if (-not $BuiltApk) { throw "No se encontró APK en $ReleaseDir." }
 
-$AlignedApk = Join-Path $ReleaseDir "monit-tour-aligned.apk"
-$FinalApk = Join-Path $DataAndroidDir "monit-tour.apk"
+$AlignedApk = Join-Path $ReleaseDir "moveflow-aligned.apk"
+$FinalApk = Join-Path $DataAndroidDir "moveflow.apk"
 
 Remove-Item $AlignedApk -ErrorAction SilentlyContinue
 & $Zipalign -f -p 4 $BuiltApk.FullName $AlignedApk

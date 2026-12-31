@@ -33,8 +33,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from backend.config import normalize_phone, settings
 from backend.database import SessionLocal, get_db
-from backend.models import AppSetting, Booking, Customer, Driver, Message, PricingRule, PushSubscription, User
+from backend.models import AppSetting, Booking, Customer, Driver, Message, PricingRule, PushSubscription, Tenant, User
 from backend.seed import hash_password, init_db_and_seed, verify_password
+from backend.services.moveflow_router import build_moveflow_router, serialize_tenant
 from backend.services.ai_orchestrator import LAST_AI_DIAGNOSTIC, process_customer_turn, test_llm_connection
 from backend.services.driver_recommender import recommend_driver
 from backend.services.pricing_engine import format_ars
@@ -68,8 +69,11 @@ FRONTEND_DIR = settings.APP_DIR / "frontend"
 # ---------------------------------------------------------------------------
 # Signed Bearer Token Auth (zero external JWT deps)
 # ---------------------------------------------------------------------------
-def create_access_token(email: str, role: str, ttl_seconds: int = 86400 * 7) -> str:
-    payload = json.dumps({"sub": email, "role": role, "exp": int(time.time()) + ttl_seconds}, separators=(",", ":")).encode()
+def create_access_token(email: str, role: str, ttl_seconds: int = 86400 * 7, tenant_id: int = 1) -> str:
+    payload = json.dumps(
+        {"sub": email, "role": role, "tid": int(tenant_id), "exp": int(time.time()) + ttl_seconds},
+        separators=(",", ":"),
+    ).encode()
     b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
     sig = hmac.new(settings.SECRET_KEY.encode(), b64.encode(), hashlib.sha256).hexdigest()
     return f"{b64}.{sig}"
@@ -109,7 +113,7 @@ def require_admin(authorization: str | None = Header(default=None), db: Session 
 class ConnectionManager:
     def __init__(self) -> None:
         self.chat_sockets: dict[str, set[WebSocket]] = {}
-        self.admin_sockets: set[WebSocket] = set()
+        self.admin_sockets: dict[int, set[WebSocket]] = {}
 
     async def connect_chat(self, session_id: str, ws: WebSocket) -> None:
         await ws.accept()
@@ -122,12 +126,18 @@ class ConnectionManager:
             if not sockets:
                 self.chat_sockets.pop(session_id, None)
 
-    async def connect_admin(self, ws: WebSocket) -> None:
+    async def connect_admin(self, ws: WebSocket, tenant_id: int = 1) -> None:
         await ws.accept()
-        self.admin_sockets.add(ws)
+        self.admin_sockets.setdefault(int(tenant_id), set()).add(ws)
 
-    def disconnect_admin(self, ws: WebSocket) -> None:
-        self.admin_sockets.discard(ws)
+    def disconnect_admin(self, ws: WebSocket, tenant_id: int | None = None) -> None:
+        if tenant_id is not None:
+            s = self.admin_sockets.get(int(tenant_id))
+            if s:
+                s.discard(ws)
+            return
+        for s in self.admin_sockets.values():
+            s.discard(ws)
 
     async def send_to_session(self, session_id: str, payload: dict[str, Any]) -> None:
         dead = []
@@ -139,15 +149,15 @@ class ConnectionManager:
         for ws in dead:
             self.disconnect_chat(session_id, ws)
 
-    async def broadcast_admin(self, payload: dict[str, Any]) -> None:
+    async def broadcast_admin(self, payload: dict[str, Any], tenant_id: int = 1) -> None:
         dead = []
-        for ws in list(self.admin_sockets):
+        for ws in list(self.admin_sockets.get(int(tenant_id), set())):
             try:
                 await ws.send_json(payload)
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.disconnect_admin(ws)
+            self.disconnect_admin(ws, tenant_id=tenant_id)
 
 
 ws_manager = ConnectionManager()
@@ -1650,11 +1660,21 @@ async def health(db: Session = Depends(get_db)):
 
 @app.post("/api/auth/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == payload.email.strip()).first()
+    user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
+    if not user:
+        user = db.query(User).filter(User.email == payload.email.strip()).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Credenciales incorrectas")
-    token = create_access_token(user.email, user.role)
-    return {"access_token": token, "token_type": "bearer", "user": {"email": user.email, "role": user.role}}
+    tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).first()
+    if tenant and tenant.plan_status == "suspended":
+        raise HTTPException(status_code=403, detail="Cuenta suspendida. Contactá al soporte de MoveFlow.")
+    token = create_access_token(user.email, user.role, tenant_id=user.tenant_id)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {"email": user.email, "role": user.role, "tenant_id": user.tenant_id},
+        "tenant": serialize_tenant(tenant) if tenant else None,
+    }
 
 
 @app.get("/api/auth/me")
@@ -1781,15 +1801,17 @@ async def ws_chat(ws: WebSocket, session_id: str):
 
 @app.websocket("/ws/admin")
 async def ws_admin(ws: WebSocket, token: str = ""):
-    if not verify_access_token(token):
+    claims = verify_access_token(token)
+    if not claims:
         await ws.close(code=4401)
         return
-    await ws_manager.connect_admin(ws)
+    tid = int(claims.get("tid", 1))
+    await ws_manager.connect_admin(ws, tenant_id=tid)
     try:
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
-        ws_manager.disconnect_admin(ws)
+        ws_manager.disconnect_admin(ws, tenant_id=tid)
 
 
 # ---------------------------------------------------------------------------
@@ -1800,6 +1822,7 @@ def list_bookings(db: Session = Depends(get_db), _user: User = Depends(require_a
     rows = (
         db.query(Booking)
         .options(joinedload(Booking.customer), joinedload(Booking.driver))
+        .filter(Booking.tenant_id == _user.tenant_id)
         .order_by(Booking.id.desc())
         .all()
     )
@@ -1816,7 +1839,7 @@ async def patch_booking(
     booking = (
         db.query(Booking)
         .options(joinedload(Booking.customer), joinedload(Booking.driver))
-        .filter(Booking.id == booking_id)
+        .filter(Booking.id == booking_id, Booking.tenant_id == _user.tenant_id)
         .first()
     )
     if not booking:
@@ -1828,7 +1851,7 @@ async def patch_booking(
     db.commit()
     db.refresh(booking)
     serialized = serialize_booking(booking)
-    await ws_manager.broadcast_admin({"type": "booking_updated", "booking": serialized})
+    await ws_manager.broadcast_admin({"type": "booking_updated", "booking": serialized}, tenant_id=_user.tenant_id)
     return serialized
 
 
@@ -2116,7 +2139,7 @@ def push_test(db: Session = Depends(get_db), _user: User = Depends(require_admin
 
 @app.get("/api/admin/customers")
 def list_customers(db: Session = Depends(get_db), _user: User = Depends(require_admin)):
-    customers = db.query(Customer).order_by(Customer.id.desc()).all()
+    customers = db.query(Customer).filter(Customer.tenant_id == _user.tenant_id).order_by(Customer.id.desc()).all()
     out = []
     for c in customers:
         last = db.query(Message).filter(Message.customer_id == c.id).order_by(Message.id.desc()).first()
@@ -2126,7 +2149,7 @@ def list_customers(db: Session = Depends(get_db), _user: User = Depends(require_
 
 @app.get("/api/admin/customers/{customer_id}/messages")
 def list_customer_messages(customer_id: int, db: Session = Depends(get_db), _user: User = Depends(require_admin)):
-    cust = db.query(Customer).filter(Customer.id == customer_id).first()
+    cust = db.query(Customer).filter(Customer.id == customer_id, Customer.tenant_id == _user.tenant_id).first()
     if not cust:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
     msgs = db.query(Message).filter(Message.customer_id == customer_id).order_by(Message.id.asc()).all()
@@ -2140,7 +2163,7 @@ async def manual_reply(
     db: Session = Depends(get_db),
     _user: User = Depends(require_admin),
 ):
-    cust = db.query(Customer).filter(Customer.id == customer_id).first()
+    cust = db.query(Customer).filter(Customer.id == customer_id, Customer.tenant_id == _user.tenant_id).first()
     if not cust:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
     msg = await deliver_outbound(db, cust, payload.content.strip(), sender="sergio")
@@ -2149,19 +2172,19 @@ async def manual_reply(
 
 @app.post("/api/admin/customers/{customer_id}/toggle-ai")
 async def toggle_ai(customer_id: int, db: Session = Depends(get_db), _user: User = Depends(require_admin)):
-    cust = db.query(Customer).filter(Customer.id == customer_id).first()
+    cust = db.query(Customer).filter(Customer.id == customer_id, Customer.tenant_id == _user.tenant_id).first()
     if not cust:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
     cust.ai_paused = not cust.ai_paused
     db.commit()
     serialized = serialize_customer(cust)
-    await ws_manager.broadcast_admin({"type": "customer_updated", "customer": serialized})
+    await ws_manager.broadcast_admin({"type": "customer_updated", "customer": serialized}, tenant_id=_user.tenant_id)
     return serialized
 
 
 @app.get("/api/admin/pricing")
 def get_pricing(db: Session = Depends(get_db), _user: User = Depends(require_admin)):
-    rules = db.query(PricingRule).order_by(PricingRule.id.asc()).all()
+    rules = db.query(PricingRule).filter(PricingRule.tenant_id == _user.tenant_id).order_by(PricingRule.id.asc()).all()
     return {"pricing_rules": [serialize_pricing(r) for r in rules]}
 
 
@@ -2174,11 +2197,12 @@ async def put_pricing(
     updated = []
     for item in rules:
         if item.id:
-            row = db.query(PricingRule).filter(PricingRule.id == item.id).first()
+            row = db.query(PricingRule).filter(PricingRule.id == item.id, PricingRule.tenant_id == _user.tenant_id).first()
         else:
             row = (
                 db.query(PricingRule)
                 .filter(
+                    PricingRule.tenant_id == _user.tenant_id,
                     PricingRule.zone_or_service == item.zone_or_service,
                     PricingRule.vehicle_type == item.vehicle_type,
                 )
@@ -2192,6 +2216,7 @@ async def put_pricing(
             row.currency = item.currency
         else:
             row = PricingRule(
+                tenant_id=_user.tenant_id,
                 zone_or_service=item.zone_or_service,
                 vehicle_type=item.vehicle_type,
                 base_price=item.base_price,
@@ -2203,13 +2228,18 @@ async def put_pricing(
         updated.append(row)
     db.commit()
     out = [serialize_pricing(r) for r in updated]
-    await ws_manager.broadcast_admin({"type": "pricing_updated", "pricing_rules": out})
+    await ws_manager.broadcast_admin({"type": "pricing_updated", "pricing_rules": out}, tenant_id=_user.tenant_id)
     return {"ok": True, "pricing_rules": out}
 
 
 @app.get("/api/admin/drivers")
 def list_drivers(db: Session = Depends(get_db), _user: User = Depends(require_admin)):
-    return {"drivers": [serialize_driver(d) for d in db.query(Driver).order_by(Driver.id.asc()).all()]}
+    return {
+        "drivers": [
+            serialize_driver(d)
+            for d in db.query(Driver).filter(Driver.tenant_id == _user.tenant_id).order_by(Driver.id.asc()).all()
+        ]
+    }
 
 
 @app.post("/api/admin/drivers")
@@ -2218,6 +2248,7 @@ def create_driver(payload: DriverCreate, db: Session = Depends(get_db), _user: U
     if pref not in {"default", "whatsapp", "telegram", "whatsapp_y_telegram"}:
         pref = "default"
     drv = Driver(
+        tenant_id=_user.tenant_id,
         name=payload.name.strip(),
         phone=normalize_phone(payload.phone) if payload.phone else None,
         telegram_chat_id=(payload.telegram_chat_id or "").strip() or None,
@@ -2235,7 +2266,7 @@ def create_driver(payload: DriverCreate, db: Session = Depends(get_db), _user: U
 
 @app.patch("/api/admin/drivers/{driver_id}")
 def patch_driver(driver_id: int, payload: DriverPatch, db: Session = Depends(get_db), _user: User = Depends(require_admin)):
-    drv = db.query(Driver).filter(Driver.id == driver_id).first()
+    drv = db.query(Driver).filter(Driver.id == driver_id, Driver.tenant_id == _user.tenant_id).first()
     if not drv:
         raise HTTPException(status_code=404, detail="Chofer no encontrado")
     data = payload.model_dump(exclude_unset=True)
@@ -2257,7 +2288,7 @@ def patch_driver(driver_id: int, payload: DriverPatch, db: Session = Depends(get
 
 @app.delete("/api/admin/drivers/{driver_id}")
 def delete_driver(driver_id: int, db: Session = Depends(get_db), _user: User = Depends(require_admin)):
-    drv = db.query(Driver).filter(Driver.id == driver_id).first()
+    drv = db.query(Driver).filter(Driver.id == driver_id, Driver.tenant_id == _user.tenant_id).first()
     if not drv:
         raise HTTPException(status_code=404, detail="Chofer no encontrado")
     db.delete(drv)
@@ -2322,9 +2353,24 @@ app.mount("/uploads", StaticFiles(directory=str(settings.UPLOADS_DIR)), name="up
 
 
 # ---------------------------------------------------------------------------
-# App Android nativa (TWA) — distribución directa sin Google Play
+# MoveFlow Router (Multi-Tenant, Branding, BYOK, Borrado Libre y Superadmin)
 # ---------------------------------------------------------------------------
-ANDROID_APK_NAME = "monit-tour.apk"
+app.include_router(build_moveflow_router(create_access_token, require_admin))
+
+
+# ---------------------------------------------------------------------------
+# App Android nativa MoveFlow — distribución directa sin Google Play
+# ---------------------------------------------------------------------------
+ANDROID_APK_NAME = "moveflow.apk"
+LEGACY_APK_NAME = "monit-tour.apk"
+
+
+def _resolve_apk_file() -> Path | None:
+    for name in (ANDROID_APK_NAME, LEGACY_APK_NAME):
+        p = settings.ANDROID_DIR / name
+        if p.exists():
+            return p
+    return None
 
 
 def _read_android_json(name: str) -> Any:
@@ -2340,7 +2386,7 @@ def _read_android_json(name: str) -> Any:
 
 @app.get("/.well-known/assetlinks.json")
 def serve_assetlinks():
-    """Digital Asset Links: habilita que el APK abra a pantalla completa (sin barra de URL)."""
+    """Digital Asset Links."""
     data = _read_android_json("assetlinks.json")
     if data is None:
         fingerprints = [f.strip().upper() for f in settings.ANDROID_SHA256_FINGERPRINTS.split(",") if f.strip()]
@@ -2364,23 +2410,24 @@ def serve_assetlinks():
 @app.get("/api/app/version")
 def android_app_version():
     release = _read_android_json("release.json") or {}
-    apk_exists = (settings.ANDROID_DIR / ANDROID_APK_NAME).exists()
+    apk = _resolve_apk_file()
     return {
-        "available": bool(release) and apk_exists,
-        "package_id": settings.ANDROID_PACKAGE_ID,
+        "available": bool(release) and apk is not None,
+        "package_id": release.get("package_id") or settings.ANDROID_PACKAGE_ID,
         "version_code": int(release.get("version_code", 0) or 0),
         "version_name": release.get("version_name", ""),
         "notes": release.get("notes", ""),
         "published_at": release.get("published_at", ""),
         "sha256": release.get("sha256", ""),
-        "apk_url": f"/app/{ANDROID_APK_NAME}",
+        "apk_url": f"/app/{apk.name}" if apk else f"/app/{ANDROID_APK_NAME}",
     }
 
 
 @app.get(f"/app/{ANDROID_APK_NAME}")
+@app.get(f"/app/{LEGACY_APK_NAME}")
 def download_android_apk():
-    target = settings.ANDROID_DIR / ANDROID_APK_NAME
-    if not target.exists():
+    target = _resolve_apk_file()
+    if not target:
         raise HTTPException(status_code=404, detail="Todavía no hay una versión de la app publicada")
     return FileResponse(
         target,

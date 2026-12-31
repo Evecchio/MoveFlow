@@ -180,15 +180,17 @@ class LiveSyncService : Service() {
         )
     }
 
-    private fun buildStatusNotification(text: String): Notification =
-        NotificationCompat.Builder(this, CHANNEL_STATUS)
+    private fun buildStatusNotification(text: String): Notification {
+        val brand = SessionStore(this).tenantName
+        return NotificationCompat.Builder(this, CHANNEL_STATUS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Monit Tour 24/7")
+            .setContentTitle("$brand · 24/7")
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(openAppPendingIntent())
             .build()
+    }
 
     private fun showAlertNotification(title: String, body: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

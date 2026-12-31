@@ -52,9 +52,9 @@ class Settings:
     BACKEND_PORT: int = _int("BACKEND_PORT", 8000)
     PUBLIC_URL: str = os.getenv("PUBLIC_URL", "http://localhost:8000").rstrip("/")
 
-    # App Android nativa (TWA) distribuida sin Google Play
+    # App Android nativa MoveFlow distribuida sin Google Play
     ANDROID_DIR: Path = APP_DIR / "data" / "android"
-    ANDROID_PACKAGE_ID: str = os.getenv("ANDROID_PACKAGE_ID", "ar.com.monittour.central").strip()
+    ANDROID_PACKAGE_ID: str = os.getenv("ANDROID_PACKAGE_ID", "com.moveflow.app").strip()
     ANDROID_SHA256_FINGERPRINTS: str = os.getenv("ANDROID_SHA256_FINGERPRINTS", "").strip()
 
     # Auth CRM

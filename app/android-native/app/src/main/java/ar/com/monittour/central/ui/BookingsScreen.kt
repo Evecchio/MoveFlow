@@ -9,10 +9,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,11 +47,13 @@ fun BookingsScreen(
     onApprove: (bookingId: Int, price: Double?, note: String?) -> Unit,
     onReject: (bookingId: Int) -> Unit,
     onDispatch: (bookingId: Int, driverId: Int?) -> Unit,
+    onDeleteBooking: (bookingId: Int) -> Unit,
     onOpenCustomerChat: (customerId: Int) -> Unit
 ) {
     var activeFilter by remember { mutableStateOf("action") }
     var approveTarget by remember { mutableStateOf<BookingItem?>(null) }
     var dispatchTarget by remember { mutableStateOf<BookingItem?>(null) }
+    var deleteTarget by remember { mutableStateOf<BookingItem?>(null) }
 
     val selected = FILTERS.firstOrNull { it.id == activeFilter } ?: FILTERS.first()
     val filtered = remember(bookings, activeFilter) { bookings.filter(selected.matcher) }
@@ -103,6 +106,7 @@ fun BookingsScreen(
                         onApproveClick = { approveTarget = booking },
                         onRejectClick = { onReject(booking.id) },
                         onDispatchClick = { dispatchTarget = booking },
+                        onDeleteClick = { deleteTarget = booking },
                         onChatClick = { onOpenCustomerChat(booking.customerId) }
                     )
                 }
@@ -133,6 +137,26 @@ fun BookingsScreen(
             }
         )
     }
+
+    deleteTarget?.let { b ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Eliminar traslado #${b.id}") },
+            text = { Text("¿Querés borrar permanentemente esta reserva de ${b.customerName}?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        deleteTarget = null
+                        onDeleteBooking(b.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Eliminar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancelar") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -141,6 +165,7 @@ private fun BookingCard(
     onApproveClick: () -> Unit,
     onRejectClick: () -> Unit,
     onDispatchClick: () -> Unit,
+    onDeleteClick: () -> Unit,
     onChatClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -246,15 +271,19 @@ private fun BookingCard(
                 }
 
                 IconButton(onClick = onChatClick) {
-                    Icon(Icons.Default.Chat, contentDescription = "Abrir chat")
+                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Abrir chat")
                 }
 
                 booking.waMeUrl?.let { url ->
                     IconButton(onClick = {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     }) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = "WhatsApp")
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "WhatsApp")
                     }
+                }
+
+                IconButton(onClick = onDeleteClick) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar traslado", tint = MaterialTheme.colorScheme.error)
                 }
             }
         }

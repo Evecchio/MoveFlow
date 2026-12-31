@@ -3,6 +3,23 @@ package ar.com.monittour.central
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class TenantBranding(
+    val id: Int = 1,
+    val slug: String = "moveflow",
+    val name: String = "MoveFlow",
+    val logoUrl: String? = null,
+    val accentColor: String = "#22C55E",
+    val currency: String = "ARS",
+    val planStatus: String = "active"
+)
+
+data class IntegrationItem(
+    val provider: String,
+    val enabled: Boolean,
+    val configured: Boolean,
+    val config: Map<String, String>
+)
+
 data class BookingItem(
     val id: Int,
     val customerId: Int,
@@ -186,6 +203,37 @@ object JsonParsers {
         companyName = obj.optString("company_name", "Monit Tour"),
         sergioPhone = obj.optString("sergio_phone", "")
     )
+
+    fun parseTenant(obj: JSONObject?): TenantBranding {
+        if (obj == null) return TenantBranding()
+        return TenantBranding(
+            id = obj.optInt("id", 1),
+            slug = obj.optString("slug", "moveflow"),
+            name = obj.optString("name", "MoveFlow"),
+            logoUrl = obj.strOrNull("logo_url"),
+            accentColor = obj.optString("accent_color", "#22C55E").ifBlank { "#22C55E" },
+            currency = obj.optString("currency", "ARS"),
+            planStatus = obj.optString("plan_status", "active")
+        )
+    }
+
+    fun parseIntegration(obj: JSONObject): IntegrationItem {
+        val cfgObj = obj.optJSONObject("config")
+        val map = mutableMapOf<String, String>()
+        if (cfgObj != null) {
+            val keys = cfgObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (!cfgObj.isNull(k)) map[k] = cfgObj.optString(k, "")
+            }
+        }
+        return IntegrationItem(
+            provider = obj.optString("provider", ""),
+            enabled = obj.optBoolean("enabled", false),
+            configured = obj.optBoolean("configured", false),
+            config = map
+        )
+    }
 
     fun parseAppVersion(obj: JSONObject): AppVersionInfo = AppVersionInfo(
         available = obj.optBoolean("available", false),

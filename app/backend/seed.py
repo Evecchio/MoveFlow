@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import normalize_phone, settings
 from backend.database import Base, SessionLocal, engine
-from backend.models import AppSetting, Driver, PricingRule, User
+from backend.models import AppSetting, Driver, PricingRule, Tenant, User
 
 
 def _ensure_columns() -> None:
@@ -27,6 +27,13 @@ def _ensure_columns() -> None:
         ("bookings", "completed_at", "TIMESTAMP"),
         ("bookings", "driver_timeout_alerted", "BOOLEAN DEFAULT 0 NOT NULL"),
         ("bookings", "rejected_driver_ids", "VARCHAR(255)"),
+        # Multi-tenant MoveFlow (todos los registros previos de Monit Tour pasan a tenant_id=1)
+        ("users", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
+        ("pricing_rules", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
+        ("drivers", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
+        ("customers", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
+        ("bookings", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
+        ("push_subscriptions", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
     ]
     with engine.begin() as conn:
         for table_name, col_name, col_type in migrations:
@@ -91,6 +98,20 @@ DEFAULT_DRIVERS = [
 ]
 
 
+def seed_tenant_pricing(db: Session, tenant_id: int, currency: str = "ARS") -> None:
+    for zone, vehicle, base_price, per_km, _cur in DEFAULT_PRICING_RULES:
+        db.add(
+            PricingRule(
+                tenant_id=tenant_id,
+                zone_or_service=zone,
+                vehicle_type=vehicle,
+                base_price=base_price,
+                per_km_extra=per_km,
+                currency=currency,
+            )
+        )
+
+
 def init_db_and_seed(db: Session | None = None) -> None:
     Base.metadata.create_all(bind=engine)
     _ensure_columns()
@@ -98,32 +119,38 @@ def init_db_and_seed(db: Session | None = None) -> None:
     if own_session:
         db = SessionLocal()
     try:
+        default_tenant = db.query(Tenant).filter(Tenant.id == 1).first()
+        if not default_tenant:
+            default_tenant = Tenant(
+                id=1,
+                slug="monit-tour",
+                name="Monit Tour",
+                accent_color="#22C55E",
+                currency="ARS",
+                plan_status="active",
+            )
+            db.add(default_tenant)
+            db.flush()
+
         admin = db.query(User).filter(User.email == settings.ADMIN_EMAIL).first()
         if not admin:
             db.add(
                 User(
+                    tenant_id=1,
                     email=settings.ADMIN_EMAIL,
                     password_hash=hash_password(settings.ADMIN_PASSWORD),
-                    role="admin",
+                    role="superadmin",
                 )
             )
 
-        if db.query(PricingRule).count() == 0:
-            for zone, vehicle, base_price, per_km, currency in DEFAULT_PRICING_RULES:
-                db.add(
-                    PricingRule(
-                        zone_or_service=zone,
-                        vehicle_type=vehicle,
-                        base_price=base_price,
-                        per_km_extra=per_km,
-                        currency=currency,
-                    )
-                )
+        if db.query(PricingRule).filter(PricingRule.tenant_id == 1).count() == 0:
+            seed_tenant_pricing(db, tenant_id=1, currency="ARS")
 
-        if db.query(Driver).count() == 0:
+        if db.query(Driver).filter(Driver.tenant_id == 1).count() == 0:
             for name, phone, tg_id, vehicle in DEFAULT_DRIVERS:
                 db.add(
                     Driver(
+                        tenant_id=1,
                         name=name,
                         phone=phone,
                         telegram_chat_id=tg_id or None,
