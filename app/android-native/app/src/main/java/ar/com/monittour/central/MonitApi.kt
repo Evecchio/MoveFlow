@@ -1,0 +1,159 @@
+package ar.com.monittour.central
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class UnauthorizedException : IOException("Sesión expirada")
+
+class MonitApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    private suspend fun requestJson(
+        method: String,
+        path: String,
+        token: String? = null,
+        body: JSONObject? = null
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url("$baseUrl$path")
+        if (!token.isNullOrBlank()) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        val reqBody = body?.toString()?.toRequestBody(jsonMedia)
+            ?: if (method == "POST" || method == "PUT") "{}".toRequestBody(jsonMedia) else null
+        when (method) {
+            "GET" -> builder.get()
+            "POST" -> builder.post(reqBody!!)
+            "PUT" -> builder.put(reqBody!!)
+            "DELETE" -> builder.delete(reqBody)
+            else -> builder.method(method, reqBody)
+        }
+        httpClient.newCall(builder.build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 401 && path != "/api/auth/login") {
+                throw UnauthorizedException()
+            }
+            if (!resp.isSuccessful) {
+                val detail = try {
+                    JSONObject(raw).optString("detail").ifBlank { "Error HTTP ${resp.code}" }
+                } catch (_: Exception) {
+                    "Error HTTP ${resp.code}"
+                }
+                throw IOException(detail)
+            }
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
+    suspend fun login(email: String, password: String): String {
+        val payload = JSONObject().put("email", email).put("password", password)
+        val res = requestJson("POST", "/api/auth/login", body = payload)
+        return res.getString("access_token")
+    }
+
+    suspend fun getHealth(): HealthInfo =
+        JsonParsers.parseHealth(requestJson("GET", "/api/health"))
+
+    suspend fun getBookings(token: String): List<BookingItem> {
+        val res = requestJson("GET", "/api/admin/bookings", token = token)
+        return JsonParsers.mapArray(res.optJSONArray("bookings"), JsonParsers::parseBooking)
+    }
+
+    suspend fun approveBooking(token: String, bookingId: Int, price: Double?, note: String?) {
+        val payload = JSONObject()
+        if (price != null && price > 0) payload.put("estimated_price", price)
+        if (!note.isNullOrBlank()) payload.put("note", note.trim())
+        requestJson("POST", "/api/admin/bookings/$bookingId/approve", token = token, body = payload)
+    }
+
+    suspend fun rejectBooking(token: String, bookingId: Int) {
+        requestJson("POST", "/api/admin/bookings/$bookingId/reject", token = token)
+    }
+
+    suspend fun dispatchDriver(token: String, bookingId: Int, driverId: Int?) {
+        val payload = JSONObject()
+        if (driverId != null) payload.put("driver_id", driverId)
+        requestJson("POST", "/api/admin/bookings/$bookingId/dispatch-driver", token = token, body = payload)
+    }
+
+    suspend fun getCustomers(token: String): List<CustomerItem> {
+        val res = requestJson("GET", "/api/admin/customers", token = token)
+        return JsonParsers.mapArray(res.optJSONArray("customers"), JsonParsers::parseCustomer)
+    }
+
+    suspend fun getCustomerMessages(token: String, customerId: Int): Pair<CustomerItem, List<ChatMessageItem>> {
+        val res = requestJson("GET", "/api/admin/customers/$customerId/messages", token = token)
+        val cust = JsonParsers.parseCustomer(res.getJSONObject("customer"))
+        val msgs = JsonParsers.mapArray(res.optJSONArray("messages"), JsonParsers::parseMessage)
+        return cust to msgs
+    }
+
+    suspend fun replyCustomer(token: String, customerId: Int, content: String) {
+        val payload = JSONObject().put("content", content)
+        requestJson("POST", "/api/admin/customers/$customerId/reply", token = token, body = payload)
+    }
+
+    suspend fun toggleCustomerAi(token: String, customerId: Int): CustomerItem {
+        val res = requestJson("POST", "/api/admin/customers/$customerId/toggle-ai", token = token)
+        return JsonParsers.parseCustomer(res)
+    }
+
+    suspend fun getDrivers(token: String): List<DriverItem> {
+        val res = requestJson("GET", "/api/admin/drivers", token = token)
+        return JsonParsers.mapArray(res.optJSONArray("drivers"), JsonParsers::parseDriver)
+    }
+
+    suspend fun createDriver(
+        token: String,
+        name: String,
+        phone: String,
+        vehicleType: String,
+        vehicleModel: String,
+        licensePlate: String
+    ): DriverItem {
+        val payload = JSONObject()
+            .put("name", name)
+            .put("phone", phone)
+            .put("vehicle_type", vehicleType)
+            .put("vehicle_model", vehicleModel)
+            .put("license_plate", licensePlate)
+            .put("active", true)
+        val res = requestJson("POST", "/api/admin/drivers", token = token, body = payload)
+        return JsonParsers.parseDriver(res)
+    }
+
+    suspend fun getSettings(token: String): AdminSettingsInfo =
+        JsonParsers.parseSettings(requestJson("GET", "/api/admin/settings", token = token))
+
+    suspend fun updateSettings(
+        token: String,
+        centralEnabled: Boolean? = null,
+        requirePreapprovalAll: Boolean? = null
+    ) {
+        val payload = JSONObject()
+        if (centralEnabled != null) payload.put("central_enabled", centralEnabled)
+        if (requirePreapprovalAll != null) payload.put("require_sergio_preapproval_all", requirePreapprovalAll)
+        requestJson("PUT", "/api/admin/settings", token = token, body = payload)
+    }
+
+    suspend fun getAppVersion(): AppVersionInfo =
+        JsonParsers.parseAppVersion(requestJson("GET", "/api/app/version"))
+
+    fun buildAdminWsUrl(token: String): String {
+        val wsBase = baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        return "$wsBase/ws/admin?token=${java.net.URLEncoder.encode(token, "UTF-8")}"
+    }
+}

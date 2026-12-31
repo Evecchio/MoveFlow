@@ -1,0 +1,202 @@
+package ar.com.monittour.central
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class BookingItem(
+    val id: Int,
+    val customerId: Int,
+    val customerName: String,
+    val customerPhone: String?,
+    val customerChannel: String,
+    val status: String,
+    val pickupAddress: String?,
+    val destination: String?,
+    val pickupDatetime: String?,
+    val passengers: Int,
+    val vehicleType: String?,
+    val estimatedPrice: Double?,
+    val formattedPrice: String,
+    val requiresApproval: Boolean,
+    val approvalReason: String?,
+    val driverId: Int?,
+    val driverName: String?,
+    val driverVehicleModel: String?,
+    val driverLicensePlate: String?,
+    val driverProgress: String?,
+    val recommendedDriverId: Int?,
+    val recommendedDriverName: String?,
+    val waMeUrl: String?,
+    val driverWaMeUrl: String?,
+    val createdAt: String?
+)
+
+data class ChatMessageItem(
+    val id: Int,
+    val customerId: Int,
+    val sender: String,
+    val channel: String,
+    val content: String,
+    val createdAt: String?
+)
+
+data class CustomerItem(
+    val id: Int,
+    val name: String,
+    val phone: String?,
+    val channel: String,
+    val language: String,
+    val aiPaused: Boolean,
+    val waMeUrl: String?,
+    val lastMessage: ChatMessageItem?
+)
+
+data class DriverItem(
+    val id: Int,
+    val name: String,
+    val phone: String?,
+    val preferredChannel: String,
+    val vehicleType: String,
+    val vehicleModel: String?,
+    val licensePlate: String?,
+    val active: Boolean
+)
+
+data class HealthInfo(
+    val status: String,
+    val centralEnabled: Boolean,
+    val waConnected: Boolean,
+    val waPhone: String?,
+    val telegramConfigured: Boolean,
+    val telegramBot: String?,
+    val aiMode: String
+)
+
+data class AdminSettingsInfo(
+    val centralEnabled: Boolean,
+    val aiAutoReplyEnabled: Boolean,
+    val requirePreapprovalAll: Boolean,
+    val companyName: String,
+    val sergioPhone: String
+)
+
+data class AppVersionInfo(
+    val available: Boolean,
+    val versionCode: Int,
+    val versionName: String,
+    val notes: String,
+    val apkUrl: String
+)
+
+private fun JSONObject.strOrNull(key: String): String? {
+    if (!has(key) || isNull(key)) return null
+    val v = optString(key, "").trim()
+    return v.ifEmpty { null }
+}
+
+private fun JSONObject.intOrNull(key: String): Int? =
+    if (!has(key) || isNull(key)) null else optInt(key)
+
+private fun JSONObject.doubleOrNull(key: String): Double? =
+    if (!has(key) || isNull(key)) null else optDouble(key).takeIf { !it.isNaN() }
+
+object JsonParsers {
+    fun parseMessage(obj: JSONObject): ChatMessageItem = ChatMessageItem(
+        id = obj.optInt("id"),
+        customerId = obj.optInt("customer_id"),
+        sender = obj.optString("sender", "customer"),
+        channel = obj.optString("channel", "whatsapp"),
+        content = obj.optString("content", ""),
+        createdAt = obj.strOrNull("created_at")
+    )
+
+    fun parseCustomer(obj: JSONObject): CustomerItem = CustomerItem(
+        id = obj.optInt("id"),
+        name = obj.optString("name", "Cliente"),
+        phone = obj.strOrNull("phone"),
+        channel = obj.optString("channel", "whatsapp"),
+        language = obj.optString("language", "es"),
+        aiPaused = obj.optBoolean("ai_paused", false),
+        waMeUrl = obj.strOrNull("wa_me_url"),
+        lastMessage = obj.optJSONObject("last_message")?.let { parseMessage(it) }
+    )
+
+    fun parseBooking(obj: JSONObject): BookingItem {
+        val rec = obj.optJSONObject("driver_recommendation")
+        val recDriver = rec?.optJSONObject("driver")
+        return BookingItem(
+            id = obj.optInt("id"),
+            customerId = obj.optInt("customer_id"),
+            customerName = obj.optString("customer_name", "Pasajero"),
+            customerPhone = obj.strOrNull("customer_phone"),
+            customerChannel = obj.optString("customer_channel", "whatsapp"),
+            status = obj.optString("status", "nueva"),
+            pickupAddress = obj.strOrNull("pickup_address"),
+            destination = obj.strOrNull("destination"),
+            pickupDatetime = obj.strOrNull("pickup_datetime"),
+            passengers = obj.optInt("passengers", 1).coerceAtLeast(1),
+            vehicleType = obj.strOrNull("vehicle_type"),
+            estimatedPrice = obj.doubleOrNull("estimated_price"),
+            formattedPrice = obj.optString("formatted_price", "A cotizar"),
+            requiresApproval = obj.optBoolean("requires_approval", false),
+            approvalReason = obj.strOrNull("approval_reason"),
+            driverId = obj.intOrNull("driver_id"),
+            driverName = obj.strOrNull("driver_name"),
+            driverVehicleModel = obj.strOrNull("driver_vehicle_model"),
+            driverLicensePlate = obj.strOrNull("driver_license_plate"),
+            driverProgress = obj.strOrNull("driver_progress"),
+            recommendedDriverId = recDriver?.intOrNull("id"),
+            recommendedDriverName = recDriver?.strOrNull("name"),
+            waMeUrl = obj.strOrNull("wa_me_url"),
+            driverWaMeUrl = obj.strOrNull("driver_wa_me_url"),
+            createdAt = obj.strOrNull("created_at")
+        )
+    }
+
+    fun parseDriver(obj: JSONObject): DriverItem = DriverItem(
+        id = obj.optInt("id"),
+        name = obj.optString("name", "Chofer"),
+        phone = obj.strOrNull("phone"),
+        preferredChannel = obj.optString("preferred_channel", "default"),
+        vehicleType = obj.optString("vehicle_type", "auto"),
+        vehicleModel = obj.strOrNull("vehicle_model"),
+        licensePlate = obj.strOrNull("license_plate"),
+        active = obj.optBoolean("active", true)
+    )
+
+    fun parseHealth(obj: JSONObject): HealthInfo {
+        val wa = obj.optJSONObject("whatsapp_bridge")
+        val tg = obj.optJSONObject("telegram")
+        val ai = obj.optJSONObject("ai")
+        return HealthInfo(
+            status = obj.optString("status", "ok"),
+            centralEnabled = obj.optBoolean("central_enabled", true),
+            waConnected = wa?.optBoolean("connected", false) ?: false,
+            waPhone = wa?.strOrNull("phone"),
+            telegramConfigured = tg?.optBoolean("configured", false) ?: false,
+            telegramBot = tg?.strOrNull("bot_username"),
+            aiMode = ai?.optString("mode", "deterministic") ?: "deterministic"
+        )
+    }
+
+    fun parseSettings(obj: JSONObject): AdminSettingsInfo = AdminSettingsInfo(
+        centralEnabled = obj.optBoolean("central_enabled", true),
+        aiAutoReplyEnabled = obj.optBoolean("ai_auto_reply_enabled", true),
+        requirePreapprovalAll = obj.optBoolean("require_sergio_preapproval_all", true),
+        companyName = obj.optString("company_name", "Monit Tour"),
+        sergioPhone = obj.optString("sergio_phone", "")
+    )
+
+    fun parseAppVersion(obj: JSONObject): AppVersionInfo = AppVersionInfo(
+        available = obj.optBoolean("available", false),
+        versionCode = obj.optInt("version_code", 0),
+        versionName = obj.optString("version_name", ""),
+        notes = obj.optString("notes", ""),
+        apkUrl = obj.optString("apk_url", "/app/monit-tour.apk")
+    )
+
+    fun <T> mapArray(arr: JSONArray?, mapper: (JSONObject) -> T): List<T> {
+        if (arr == null) return emptyList()
+        return List(arr.length()) { idx -> mapper(arr.getJSONObject(idx)) }
+    }
+}

@@ -38,13 +38,13 @@ Este documento registra el **por qué** detrás de las decisiones clave del proy
 
 ---
 
-## ADR-004: App Android Nativa vía TWA (Bubblewrap) sin Google Play + VPS con `nip.io`
-- **Estado:** Aceptada
-- **Fecha:** 2026-12-30
-- **Contexto:** La PWA servida por Cloudflare Quick Tunnel cambiaba de URL en cada reinicio y dependía de que la PC local estuviera encendida, rompiendo la app instalada en el celular. Además se requiere distribuir una app Android estable sin pasar por Google Play ni comprar dominio propio por ahora.
+## ADR-004: App Android 100% Nativa (Kotlin + Jetpack Compose) sin Chrome ni Google Play + VPS con `nip.io`
+- **Estado:** Aceptada (actualizada de TWA a Nativa Kotlin)
+- **Fecha:** 2026-12-31
+- **Contexto:** La PWA/TWA dependía de Chrome y heredaba comportamientos de navegador (cartel de Chrome, zoom de página). Se requiere una app Android normal, independiente de Chrome y distribuida sin Google Play ni dominio propio.
 - **Decisión:**
-  - Alojar la Central Operativa 24/7 en un VPS Linux con `docker-compose.yml` + Caddy HTTPS automático usando `<IP_VPS>.nip.io` (con `<IP_VPS>.sslip.io` como respaldo ante eventuales límites de Let's Encrypt).
-  - Empaquetar la PWA como **APK Android nativo (TWA)** (`ar.com.monittour.central`) mediante `@bubblewrap/core` y `scripts/build_android_apk.ps1`, firmado con keystore propio (fuera de Git).
-  - Servir `/.well-known/assetlinks.json`, `/api/app/version`, `/app` (página de descarga) y `/app/monit-tour.apk` desde el propio backend FastAPI, con detección de nuevas versiones dentro de la app.
-  - En iOS mantener la instalación PWA vía Safari ("Agregar a pantalla de inicio"), dado que Apple no permite sideloading fuera del App Store.
-- **Consecuencias:** Cero dependencia de Google Play, conservación intacta de Web Push (VAPID) sin migrar a Firebase/FCM, actualizaciones instantáneas de la interfaz web y despliegue reproducible en 1 comando.
+  - Alojar la Central Operativa 24/7 en el VPS Linux (`https://35.209.247.65.nip.io`) con `docker-compose.yml` + Caddy HTTPS automático (`nip.io`, con `sslip.io` como respaldo).
+  - Implementar la app Android 100% nativa en Kotlin + Jetpack Compose Material 3 (`app/android-native/`, `ar.com.monittour.central`) conectada a la API REST y WebSocket `/ws/admin` del VPS, con notificaciones nativas de Android (`LiveSyncService` + `NotificationManager`) sin Firebase ni Google Play.
+  - Compilar y firmar con keystore propio vía `scripts/build_android_apk.ps1`, sirviendo `/app`, `/app/monit-tour.apk` y `/api/app/version` desde el backend FastAPI con actualización in-app mediante `FileProvider`.
+  - En iOS mantener la instalación PWA vía Safari ("Agregar a pantalla de inicio").
+- **Consecuencias:** Experiencia 100% nativa (cero Chrome, cero zoom de navegador, notificaciones nativas 24/7 sin Google Services) y despliegue reproducible en 1 comando.

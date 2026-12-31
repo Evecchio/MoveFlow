@@ -5,7 +5,11 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ## [Unreleased]
 ### Agregado
-- **App Android nativa (TWA) distribuida sin Google Play:**
+- **App Android 100% Nativa en Kotlin + Jetpack Compose (Material 3) sin Chrome ni Google Play (`app/android-native/`):**
+  - Interfaz nativa completa: Login, Tablero/Acción (aprobación, rechazo y despacho en 1 toque), Bandeja en vivo por WebSocket con toggle de IA, Choferes (lista + alta rápida) y Ajustes (switches en vivo de Central 24/7 y Doble Control, modo oscuro/claro).
+  - Servicio nativo en segundo plano (`LiveSyncService`) con WebSocket persistente y notificaciones nativas de Android (`NotificationManager`) sin depender de Google Play Services ni Firebase.
+  - Actualizador in-app vía `/api/app/version` + `FileProvider` (`AppUpdater.kt`) y compilación automatizada en `scripts/build_android_apk.ps1` (v2.0.0, code 3, publicado en `https://35.209.247.65.nip.io/app`).
+- **Soporte de distribución directa sin Google Play en backend/VPS:**
   - Endpoints en `app/backend/main.py`: `/.well-known/assetlinks.json` (Digital Asset Links), `/api/app/version`, `/app` (página de descarga `descargar.html`), `/app/monit-tour.apk` y `/offline.html`.
   - Íconos `maskable` (`maskable-192.png`, `maskable-512.png`), actualización de `manifest.webmanifest`, caché offline en `sw.js` (v11) y aviso automático de nueva versión dentro de la app en `app/frontend/app.js`.
   - Generador `@bubblewrap/core` (`app/android/generate.mjs`) y pipeline automatizado `scripts/build_android_apk.ps1` (keystore propio fuera de Git, Gradle release, `zipalign`, `apksigner`, publicación de `assetlinks.json`/`release.json` e instalación opcional vía ADB).

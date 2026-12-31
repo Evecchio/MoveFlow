@@ -42,6 +42,10 @@ app/android/*.keystore
 app/android/.signing.env
 app/android/node_modules/
 app/android/twa-project/
+app/android-native/.gradle/
+app/android-native/build/
+app/android-native/app/build/
+app/android-native/local.properties
 app/data/android/
 app/backups/*.jks
 app/backups/*.signing.env
