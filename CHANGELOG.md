@@ -5,6 +5,9 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ## [Unreleased]
 ### Agregado
+- **MoveFlow v1.2.0 — Módulo CRM Comercial Completo:**
+  - Backend (`models.py`, `seed.py`, `moveflow_router.py`): nuevos campos de cliente (`email`, `company`, `tags`, `notes` con migración automática) y endpoints `/api/admin/crm/customers`, `/api/admin/crm/customers/{id}` (ficha editable + historial) y `/api/admin/crm/overview` (KPIs de conversión, facturación, seguimientos pendientes y top clientes).
+  - App Android nativa (`CrmScreen.kt`, `MainActivity.kt`): pestaña **CRM** con barra segmentada simétrica 33/33/33 (`Chats · Clientes · Resumen`), buscador y filtros por etiqueta (`VIP`, `Corporativo`, `Hotel`, `Recurrente`, `Aeropuerto`), **Ficha de Cliente** editable con KPIs e historial de viajes, y **Resumen** comercial con grilla 2×2 de KPIs, seguimiento de presupuestos y top clientes.
 - **MoveFlow v1.1.0 — Rediseño UX/UI geométrico, estados 33/33/33 y borrado rápido:**
   - Embudo simplificado en **Acción** con barra segmentada simétrica `Nuevos · En gestión · Confirmados` (33/33/33) e indicador visual de 3 etapas en cada tarjeta.
   - Borrado rápido en primer nivel: botón directo de eliminar conversación en cada tarjeta de **Bandeja** y diálogo dual en **Acción** (eliminar solo el traslado o el cliente con toda su conversación).

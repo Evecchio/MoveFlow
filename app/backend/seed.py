@@ -34,6 +34,11 @@ def _ensure_columns() -> None:
         ("customers", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
         ("bookings", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
         ("push_subscriptions", "tenant_id", "INTEGER DEFAULT 1 NOT NULL"),
+        # CRM Comercial MoveFlow v1.2.0
+        ("customers", "email", "VARCHAR(180)"),
+        ("customers", "company", "VARCHAR(140)"),
+        ("customers", "tags", "VARCHAR(255) DEFAULT ''"),
+        ("customers", "notes", "TEXT DEFAULT ''"),
     ]
     with engine.begin() as conn:
         for table_name, col_name, col_type in migrations:

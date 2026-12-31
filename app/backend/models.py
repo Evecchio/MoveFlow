@@ -95,6 +95,10 @@ class Customer(Base):
     session_id = Column(String(120), unique=True, nullable=False, index=True)
     name = Column(String(120), nullable=True)
     phone = Column(String(50), nullable=True, index=True)
+    email = Column(String(180), nullable=True)
+    company = Column(String(140), nullable=True)
+    tags = Column(String(255), nullable=True, default="")
+    notes = Column(Text, nullable=True, default="")
     channel = Column(String(30), nullable=False, default="web")  # web | whatsapp
     language = Column(String(10), nullable=False, default="es")  # es | en | pt
     telegram_topic_id = Column(Integer, nullable=True, index=True)

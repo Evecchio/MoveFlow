@@ -267,6 +267,42 @@ class MonitApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
     suspend fun getAppVersion(): AppVersionInfo =
         JsonParsers.parseAppVersion(requestJson("GET", "/api/app/version"))
 
+    suspend fun getCrmCustomers(token: String, query: String = "", tag: String = ""): List<CrmCustomerItem> {
+        val q = java.net.URLEncoder.encode(query, "UTF-8")
+        val t = java.net.URLEncoder.encode(tag, "UTF-8")
+        val res = requestJson("GET", "/api/admin/crm/customers?q=$q&tag=$t", token = token)
+        return JsonParsers.mapArray(res.optJSONArray("customers"), JsonParsers::parseCrmCustomer)
+    }
+
+    suspend fun getCrmCustomerDetail(token: String, customerId: Int): CrmCustomerDetail =
+        JsonParsers.parseCrmDetail(requestJson("GET", "/api/admin/crm/customers/$customerId", token = token))
+
+    suspend fun updateCrmCustomer(
+        token: String,
+        customerId: Int,
+        name: String,
+        phone: String,
+        email: String,
+        company: String,
+        tags: List<String>,
+        notes: String
+    ): CrmCustomerItem {
+        val arr = org.json.JSONArray()
+        tags.forEach { arr.put(it) }
+        val payload = JSONObject()
+            .put("name", name)
+            .put("phone", phone)
+            .put("email", email)
+            .put("company", company)
+            .put("tags", arr)
+            .put("notes", notes)
+        val res = requestJson("PUT", "/api/admin/crm/customers/$customerId", token = token, body = payload)
+        return JsonParsers.parseCrmCustomer(res.getJSONObject("customer"))
+    }
+
+    suspend fun getCrmOverview(token: String): CrmOverviewInfo =
+        JsonParsers.parseCrmOverview(requestJson("GET", "/api/admin/crm/overview", token = token))
+
     fun buildAdminWsUrl(token: String): String {
         val wsBase = baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
         return "$wsBase/ws/admin?token=${java.net.URLEncoder.encode(token, "UTF-8")}"

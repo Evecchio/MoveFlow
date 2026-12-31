@@ -105,6 +105,60 @@ data class AppVersionInfo(
     val apkUrl: String
 )
 
+data class CrmCustomerItem(
+    val id: Int,
+    val name: String,
+    val phone: String?,
+    val email: String,
+    val company: String,
+    val tags: List<String>,
+    val notes: String,
+    val channel: String,
+    val aiPaused: Boolean,
+    val waMeUrl: String?,
+    val tripsCount: Int,
+    val confirmedTrips: Int,
+    val totalSpent: Double,
+    val formattedSpent: String,
+    val avgRating: Double?
+)
+
+data class CrmTripSummary(
+    val id: Int,
+    val status: String,
+    val pickupAddress: String?,
+    val destination: String?,
+    val pickupDatetime: String?,
+    val passengers: Int,
+    val formattedPrice: String,
+    val rating: Int?
+)
+
+data class CrmCustomerDetail(
+    val customer: CrmCustomerItem,
+    val bookings: List<CrmTripSummary>
+)
+
+data class CrmFollowupItem(
+    val bookingId: Int,
+    val customerId: Int,
+    val customerName: String,
+    val destination: String,
+    val formattedPrice: String,
+    val waMeUrl: String?
+)
+
+data class CrmOverviewInfo(
+    val totalCustomers: Int,
+    val totalInquiries: Int,
+    val confirmedTrips: Int,
+    val conversionRate: Double,
+    val formattedRevenue: String,
+    val avgRating: Double?,
+    val pendingFollowups: List<CrmFollowupItem>,
+    val topCustomers: List<CrmCustomerItem>
+)
+
 private fun JSONObject.strOrNull(key: String): String? {
     if (!has(key) || isNull(key)) return null
     val v = optString(key, "").trim()
@@ -241,6 +295,64 @@ object JsonParsers {
         versionName = obj.optString("version_name", ""),
         notes = obj.optString("notes", ""),
         apkUrl = obj.optString("apk_url", "/app/monit-tour.apk")
+    )
+
+    fun parseCrmCustomer(obj: JSONObject): CrmCustomerItem {
+        val tagsArr = obj.optJSONArray("tags")
+        val tags = if (tagsArr != null) List(tagsArr.length()) { tagsArr.optString(it) }.filter { it.isNotBlank() } else emptyList()
+        return CrmCustomerItem(
+            id = obj.optInt("id"),
+            name = obj.optString("name", "Cliente"),
+            phone = obj.strOrNull("phone"),
+            email = obj.optString("email", ""),
+            company = obj.optString("company", ""),
+            tags = tags,
+            notes = obj.optString("notes", ""),
+            channel = obj.optString("channel", "whatsapp"),
+            aiPaused = obj.optBoolean("ai_paused", false),
+            waMeUrl = obj.strOrNull("wa_me_url"),
+            tripsCount = obj.optInt("trips_count", 0),
+            confirmedTrips = obj.optInt("confirmed_trips", 0),
+            totalSpent = obj.optDouble("total_spent", 0.0),
+            formattedSpent = obj.optString("formatted_spent", "$0"),
+            avgRating = obj.doubleOrNull("avg_rating")
+        )
+    }
+
+    fun parseCrmTrip(obj: JSONObject): CrmTripSummary = CrmTripSummary(
+        id = obj.optInt("id"),
+        status = obj.optString("status", ""),
+        pickupAddress = obj.strOrNull("pickup_address"),
+        destination = obj.strOrNull("destination"),
+        pickupDatetime = obj.strOrNull("pickup_datetime"),
+        passengers = obj.optInt("passengers", 1),
+        formattedPrice = obj.optString("formatted_price", "A cotizar"),
+        rating = obj.intOrNull("rating")
+    )
+
+    fun parseCrmDetail(obj: JSONObject): CrmCustomerDetail = CrmCustomerDetail(
+        customer = parseCrmCustomer(obj.getJSONObject("customer")),
+        bookings = mapArray(obj.optJSONArray("bookings"), ::parseCrmTrip)
+    )
+
+    fun parseCrmFollowup(obj: JSONObject): CrmFollowupItem = CrmFollowupItem(
+        bookingId = obj.optInt("booking_id"),
+        customerId = obj.optInt("customer_id"),
+        customerName = obj.optString("customer_name", "Cliente"),
+        destination = obj.optString("destination", "Destino"),
+        formattedPrice = obj.optString("formatted_price", ""),
+        waMeUrl = obj.strOrNull("wa_me_url")
+    )
+
+    fun parseCrmOverview(obj: JSONObject): CrmOverviewInfo = CrmOverviewInfo(
+        totalCustomers = obj.optInt("total_customers", 0),
+        totalInquiries = obj.optInt("total_inquiries", 0),
+        confirmedTrips = obj.optInt("confirmed_trips", 0),
+        conversionRate = obj.optDouble("conversion_rate", 0.0),
+        formattedRevenue = obj.optString("formatted_revenue", "$0"),
+        avgRating = obj.doubleOrNull("avg_rating"),
+        pendingFollowups = mapArray(obj.optJSONArray("pending_followups"), ::parseCrmFollowup),
+        topCustomers = mapArray(obj.optJSONArray("top_customers"), ::parseCrmCustomer)
     )
 
     fun <T> mapArray(arr: JSONArray?, mapper: (JSONObject) -> T): List<T> {

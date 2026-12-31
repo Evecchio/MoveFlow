@@ -184,6 +184,9 @@ private fun MainShell(
     var activeTab by remember { mutableStateOf(0) }
     var bookings by remember { mutableStateOf<List<BookingItem>>(emptyList()) }
     var customers by remember { mutableStateOf<List<CustomerItem>>(emptyList()) }
+    var crmCustomers by remember { mutableStateOf<List<CrmCustomerItem>>(emptyList()) }
+    var crmOverview by remember { mutableStateOf<CrmOverviewInfo?>(null) }
+    var selectedProfile by remember { mutableStateOf<CrmCustomerDetail?>(null) }
     var drivers by remember { mutableStateOf<List<DriverItem>>(emptyList()) }
     var integrations by remember { mutableStateOf<List<IntegrationItem>>(emptyList()) }
     var health by remember { mutableStateOf<HealthInfo?>(null) }
@@ -217,6 +220,8 @@ private fun MainShell(
         try {
             bookings = api.getBookings(token)
             customers = api.getCustomers(token)
+            runCatching { api.getCrmCustomers(token) }.getOrNull()?.let { crmCustomers = it }
+            runCatching { api.getCrmOverview(token) }.getOrNull()?.let { crmOverview = it }
             drivers = api.getDrivers(token)
             health = api.getHealth()
             settings = api.getSettings(token)
@@ -297,7 +302,7 @@ private fun MainShell(
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("Acción") })
-                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = { Icon(Icons.Default.Forum, null) }, label = { Text("Bandeja") })
+                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = { Icon(Icons.Default.People, null) }, label = { Text("CRM") })
                 NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = { Icon(Icons.Default.DirectionsCar, null) }, label = { Text("Choferes") })
                 NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Ajustes") })
             }
@@ -388,18 +393,21 @@ private fun MainShell(
                     }
                 )
 
-                1 -> InboxScreen(
+                1 -> CrmScreen(
                     customers = customers,
-                    selectedCustomer = selectedCustomer,
-                    messages = activeMessages,
-                    onSelectCustomer = { cust ->
+                    selectedChatCustomer = selectedCustomer,
+                    activeMessages = activeMessages,
+                    crmCustomers = crmCustomers,
+                    crmOverview = crmOverview,
+                    selectedProfile = selectedProfile,
+                    onSelectChatCustomer = { cust ->
                         selectedCustomer = cust
                         scope.launch {
                             runCatching { api.getCustomerMessages(token, cust.id) }
                                 .onSuccess { (c, msgs) -> selectedCustomer = c; activeMessages = msgs }
                         }
                     },
-                    onBackToList = { selectedCustomer = null },
+                    onBackFromChat = { selectedCustomer = null },
                     onSendReply = { custId, text ->
                         scope.launch {
                             runCatching { api.replyCustomer(token, custId, text) }
@@ -426,11 +434,37 @@ private fun MainShell(
                             runCatching { api.deleteCustomer(token, custId) }
                                 .onSuccess {
                                     selectedCustomer = null
+                                    selectedProfile = null
                                     activeMessages = emptyList()
-                                    snackbar.showSnackbar("Conversación eliminada")
+                                    snackbar.showSnackbar("Cliente y conversación eliminados")
                                     refreshAll(silent = true)
                                 }
                                 .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo eliminar") }
+                        }
+                    },
+                    onOpenProfile = { custId ->
+                        scope.launch {
+                            runCatching { api.getCrmCustomerDetail(token, custId) }
+                                .onSuccess { selectedProfile = it }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo abrir la ficha") }
+                        }
+                    },
+                    onCloseProfile = { selectedProfile = null },
+                    onSaveProfile = { custId, name, phone, email, company, tags, notes ->
+                        scope.launch {
+                            runCatching { api.updateCrmCustomer(token, custId, name, phone, email, company, tags, notes) }
+                                .onSuccess {
+                                    snackbar.showSnackbar("Ficha guardada")
+                                    selectedProfile = runCatching { api.getCrmCustomerDetail(token, custId) }.getOrNull()
+                                    refreshAll(silent = true)
+                                }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al guardar ficha") }
+                        }
+                    },
+                    onOpenChatById = { custId ->
+                        scope.launch {
+                            runCatching { api.getCustomerMessages(token, custId) }
+                                .onSuccess { (c, msgs) -> selectedCustomer = c; activeMessages = msgs }
                         }
                     }
                 )

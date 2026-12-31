@@ -14,13 +14,15 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from backend.config import settings
+from backend.config import normalize_phone, settings
 from backend.database import get_db
 from backend.models import Booking, Customer, Driver, Message, PricingRule, Tenant, TenantIntegration, User
 from backend.seed import hash_password, seed_tenant_pricing
 from backend.services.ai_orchestrator import test_llm_connection
+from backend.services.pricing_engine import format_ars
 from backend.services.telegram_service import _persist_env_var
 from backend.services.vault import decrypt_dict, encrypt_dict, mask_secret
+from backend.services.whatsapp_client import build_wa_me_link
 
 VALID_PROVIDERS = {"gemini", "whatsapp", "telegram", "flights", "reviews"}
 SECRET_FIELDS = {"api_key", "access_token", "bot_token", "verify_token"}
@@ -78,6 +80,26 @@ class DeleteTenantRequest(BaseModel):
 
 class SuperadminTenantUpdate(BaseModel):
     plan_status: str
+
+
+class CrmCustomerUpdate(BaseModel):
+    name: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    company: str | None = None
+    tags: list[str] | None = None
+    notes: str | None = None
+
+
+def _parse_tags(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    out: list[str] = []
+    for part in str(raw).split(","):
+        clean = part.strip()
+        if clean and clean not in out:
+            out.append(clean)
+    return out
 
 
 def build_moveflow_router(create_access_token, require_admin):
@@ -463,6 +485,177 @@ def build_moveflow_router(create_access_token, require_admin):
         db.delete(tenant)
         db.commit()
         return {"ok": True, "deleted_tenant_id": user.tenant_id}
+
+    # ------------------------------------------------------------------
+    # CRM Comercial: Directorio, Ficha Editable, Historial y Métricas
+    # ------------------------------------------------------------------
+    def _serialize_crm_customer(c: Customer, bookings: list[Booking], currency: str = "ARS") -> dict[str, Any]:
+        confirmed = [b for b in bookings if b.status in {"confirmada", "en_curso", "finalizada"}]
+        total_spent = sum(float(b.estimated_price or 0.0) for b in confirmed)
+        ratings = [int(b.rating) for b in bookings if b.rating is not None]
+        avg_rating = round(sum(ratings) / len(ratings), 1) if ratings else None
+        last_trip = max((b.created_at for b in bookings if b.created_at), default=None)
+        return {
+            "id": c.id,
+            "name": c.name or (f"+{c.phone}" if c.phone else f"Visitante {c.session_id[:6]}"),
+            "phone": c.phone,
+            "email": getattr(c, "email", None) or "",
+            "company": getattr(c, "company", None) or "",
+            "tags": _parse_tags(getattr(c, "tags", "")),
+            "notes": getattr(c, "notes", None) or "",
+            "channel": c.channel,
+            "ai_paused": c.ai_paused,
+            "wa_me_url": build_wa_me_link(c.phone, "Hola! Te escribimos desde nuestra central.") if c.phone else None,
+            "trips_count": len(bookings),
+            "confirmed_trips": len(confirmed),
+            "total_spent": total_spent,
+            "formatted_spent": format_ars(total_spent, currency),
+            "avg_rating": avg_rating,
+            "last_trip_at": last_trip.isoformat() if last_trip else None,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+
+    @router.get("/api/admin/crm/customers")
+    def crm_list_customers(
+        q: str = "",
+        tag: str = "",
+        db: Session = Depends(get_db),
+        user: User = Depends(require_admin),
+    ):
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).first()
+        currency = tenant.currency if tenant else "ARS"
+        customers = db.query(Customer).filter(Customer.tenant_id == user.tenant_id).order_by(Customer.id.desc()).all()
+        all_bookings = db.query(Booking).filter(Booking.tenant_id == user.tenant_id).all()
+        by_cust: dict[int, list[Booking]] = {}
+        for b in all_bookings:
+            by_cust.setdefault(b.customer_id, []).append(b)
+
+        q_low = q.strip().lower()
+        tag_low = tag.strip().lower()
+        out = []
+        for c in customers:
+            item = _serialize_crm_customer(c, by_cust.get(c.id, []), currency=currency)
+            if q_low:
+                hay = f"{item['name']} {item['phone'] or ''} {item['company']} {item['email']} {' '.join(item['tags'])}".lower()
+                if q_low not in hay:
+                    continue
+            if tag_low and all(t.lower() != tag_low for t in item["tags"]):
+                continue
+            out.append(item)
+        return {"customers": out}
+
+    @router.get("/api/admin/crm/customers/{customer_id}")
+    def crm_customer_detail(customer_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+        c = db.query(Customer).filter(Customer.id == customer_id, Customer.tenant_id == user.tenant_id).first()
+        if not c:
+            raise HTTPException(status_code=404, detail="Cliente no encontrado")
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).first()
+        currency = tenant.currency if tenant else "ARS"
+        bookings = (
+            db.query(Booking)
+            .filter(Booking.customer_id == c.id, Booking.tenant_id == user.tenant_id)
+            .order_by(Booking.id.desc())
+            .all()
+        )
+        profile = _serialize_crm_customer(c, bookings, currency=currency)
+        trips = [
+            {
+                "id": b.id,
+                "status": b.status,
+                "pickup_address": b.pickup_address,
+                "destination": b.destination,
+                "pickup_datetime": b.pickup_datetime,
+                "passengers": b.passengers or 1,
+                "formatted_price": format_ars(b.estimated_price, b.currency),
+                "rating": b.rating,
+                "created_at": b.created_at.isoformat() if b.created_at else None,
+            }
+            for b in bookings
+        ]
+        return {"customer": profile, "bookings": trips}
+
+    @router.put("/api/admin/crm/customers/{customer_id}")
+    def crm_update_customer(
+        customer_id: int,
+        payload: CrmCustomerUpdate,
+        db: Session = Depends(get_db),
+        user: User = Depends(require_admin),
+    ):
+        c = db.query(Customer).filter(Customer.id == customer_id, Customer.tenant_id == user.tenant_id).first()
+        if not c:
+            raise HTTPException(status_code=404, detail="Cliente no encontrado")
+        if payload.name is not None:
+            c.name = payload.name.strip()[:120] or c.name
+        if payload.phone is not None:
+            norm = normalize_phone(payload.phone)
+            c.phone = norm if norm else None
+        if payload.email is not None:
+            c.email = payload.email.strip()[:180]
+        if payload.company is not None:
+            c.company = payload.company.strip()[:140]
+        if payload.tags is not None:
+            cleaned = [t.strip()[:28] for t in payload.tags if t.strip()]
+            c.tags = ",".join(dict.fromkeys(cleaned))[:255]
+        if payload.notes is not None:
+            c.notes = payload.notes.strip()[:2000]
+        db.commit()
+        db.refresh(c)
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).first()
+        bookings = db.query(Booking).filter(Booking.customer_id == c.id, Booking.tenant_id == user.tenant_id).all()
+        return {"customer": _serialize_crm_customer(c, bookings, currency=tenant.currency if tenant else "ARS")}
+
+    @router.get("/api/admin/crm/overview")
+    def crm_overview(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).first()
+        currency = tenant.currency if tenant else "ARS"
+        customers = db.query(Customer).filter(Customer.tenant_id == user.tenant_id).all()
+        bookings = db.query(Booking).filter(Booking.tenant_id == user.tenant_id).order_by(Booking.id.desc()).all()
+        cust_map = {c.id: c for c in customers}
+
+        total_inquiries = len(bookings)
+        confirmed = [b for b in bookings if b.status in {"confirmada", "en_curso", "finalizada"}]
+        conversion = round((len(confirmed) / total_inquiries) * 100, 1) if total_inquiries > 0 else 0.0
+        revenue = sum(float(b.estimated_price or 0.0) for b in confirmed)
+        ratings = [int(b.rating) for b in bookings if b.rating is not None]
+        avg_rating = round(sum(ratings) / len(ratings), 1) if ratings else None
+
+        # Presupuestos enviados sin respuesta aún (seguimiento comercial)
+        followups = []
+        for b in bookings:
+            if b.status == "presupuesto_enviado":
+                c = cust_map.get(b.customer_id)
+                followups.append(
+                    {
+                        "booking_id": b.id,
+                        "customer_id": b.customer_id,
+                        "customer_name": (c.name or c.phone or "Cliente") if c else "Cliente",
+                        "destination": b.destination or "Destino a definir",
+                        "formatted_price": format_ars(b.estimated_price, b.currency),
+                        "wa_me_url": build_wa_me_link(
+                            c.phone if c else None,
+                            f"Hola! Te consultamos si pudiste ver el presupuesto del traslado #{b.id} ({b.destination or ''}).",
+                        ),
+                    }
+                )
+
+        # Top 5 clientes
+        by_cust: dict[int, list[Booking]] = {}
+        for b in bookings:
+            by_cust.setdefault(b.customer_id, []).append(b)
+        top_list = [_serialize_crm_customer(c, by_cust.get(c.id, []), currency=currency) for c in customers]
+        top_list.sort(key=lambda x: (x["total_spent"], x["trips_count"]), reverse=True)
+
+        return {
+            "total_customers": len(customers),
+            "total_inquiries": total_inquiries,
+            "confirmed_trips": len(confirmed),
+            "conversion_rate": conversion,
+            "estimated_revenue": revenue,
+            "formatted_revenue": format_ars(revenue, currency),
+            "avg_rating": avg_rating,
+            "pending_followups": followups[:10],
+            "top_customers": top_list[:5],
+        }
 
     # ------------------------------------------------------------------
     # Superadmin (control de cuentas MoveFlow)
