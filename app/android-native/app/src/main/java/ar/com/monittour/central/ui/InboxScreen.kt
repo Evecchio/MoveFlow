@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,6 +35,8 @@ fun InboxScreen(
     onToggleAi: (customerId: Int) -> Unit,
     onDeleteCustomer: (customerId: Int) -> Unit
 ) {
+    var quickDeleteTarget by remember { mutableStateOf<CustomerItem?>(null) }
+
     if (selectedCustomer != null) {
         CustomerChatView(
             customer = selectedCustomer,
@@ -47,49 +50,91 @@ fun InboxScreen(
     }
 
     if (customers.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Todavía no hay conversaciones.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        EmptyStateView(
+            icon = Icons.Default.Forum,
+            title = "Bandeja vacía",
+            subtitle = "Las conversaciones de WhatsApp y Web con tus clientes aparecerán aquí."
+        )
         return
     }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(customers, key = { it.id }) { cust ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelectCustomer(cust) },
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(cust.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        val badgeColor = if (cust.aiPaused) MonitAmber else MonitGreen
+            MoveFlowCard(modifier = Modifier.clickable { onSelectCustomer(cust) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BrandLogoBox(companyName = cust.name, logoUrl = null, size = 40.dp, cornerRadius = 12.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                cust.name,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (cust.aiPaused) "IA pausada" else "IA activa",
+                                color = if (cust.aiPaused) MonitAmber else MonitGreen,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         Text(
-                            if (cust.aiPaused) "IA pausada" else "IA activa",
-                            color = badgeColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            cust.lastMessage?.content ?: "Sin mensajes",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp
                         )
                     }
-                    Text(
-                        cust.lastMessage?.content ?: "Sin mensajes",
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp
-                    )
+                    // Borrado rápido directo desde la lista (primer nivel)
+                    IconButton(
+                        onClick = { quickDeleteTarget = cust },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = "Eliminar conversación",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
+    }
+
+    quickDeleteTarget?.let { cust ->
+        AlertDialog(
+            onDismissRequest = { quickDeleteTarget = null },
+            title = { Text("Eliminar conversación") },
+            text = { Text("¿Querés borrar a ${cust.name}, sus mensajes y viajes asociados?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        quickDeleteTarget = null
+                        onDeleteCustomer(cust.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Eliminar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { quickDeleteTarget = null }) { Text("Cancelar") }
+            }
+        )
     }
 }
 
@@ -117,7 +162,7 @@ private fun CustomerChatView(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -126,7 +171,7 @@ private fun CustomerChatView(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
                 }
                 Column {
-                    Text(customer.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(customer.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         customer.phone ?: customer.channel,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -174,7 +219,7 @@ private fun CustomerChatView(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(14.dp),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(messages, key = { it.id }) { msg ->
@@ -197,7 +242,7 @@ private fun CustomerChatView(
                     ) {
                         if (outgoing) {
                             Text(
-                                if (msg.sender == "sergio") "Sergio" else "Asistente IA",
+                                if (msg.sender == "sergio") "Operador" else "Asistente IA",
                                 color = Color.White.copy(alpha = 0.72f),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
@@ -213,14 +258,14 @@ private fun CustomerChatView(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                placeholder = { Text("Responder al pasajero…") },
+                placeholder = { Text("Responder al cliente…") },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(14.dp),
                 maxLines = 3

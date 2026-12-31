@@ -5,6 +5,10 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ## [Unreleased]
 ### Agregado
+- **MoveFlow v1.1.0 — Rediseño UX/UI geométrico, estados 33/33/33 y borrado rápido:**
+  - Embudo simplificado en **Acción** con barra segmentada simétrica `Nuevos · En gestión · Confirmados` (33/33/33) e indicador visual de 3 etapas en cada tarjeta.
+  - Borrado rápido en primer nivel: botón directo de eliminar conversación en cada tarjeta de **Bandeja** y diálogo dual en **Acción** (eliminar solo el traslado o el cliente con toda su conversación).
+  - Sistema geométrico uniforme (grilla 8dp, `MoveFlowCard` full-width con borde sutil, barra segmentada 25/25/25/25 en **Ajustes**, avatares y botones de altura uniforme) verificado visualmente por ADB en Samsung Galaxy S22.
 - **MoveFlow (`com.moveflow.app`) — Plataforma SaaS Multi-Empresa con Marca Blanca en Vivo, BYOK y Borrado Libre (v1.0.1):**
   - Backend multi-tenant (`models.py`, `seed.py`, `services/vault.py`, `services/moveflow_router.py`): aislamiento estricto por `tenant_id`, registro autogestionado (`/api/auth/register-tenant`), branding dinámico + subida de logo (`/api/admin/branding*`), integraciones BYOK cifradas con Fernet (`/api/admin/integrations*`), exportación `.zip` + borrado puntual y masivo (`/api/admin/data/*`) y control Superadmin. Monit Tour migrado automáticamente a `tenant_id = 1`.
   - App Android 100% nativa Kotlin + Jetpack Compose (`com.moveflow.app`): onboarding de empresa, marca blanca dinámica (logo, nombre, color con contraste WCAG y acceso directo fijado en inicio con logo propio), pantallas de Mi Marca, Servicios BYOK y Datos/Privacidad.

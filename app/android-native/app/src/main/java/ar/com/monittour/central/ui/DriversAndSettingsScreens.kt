@@ -40,35 +40,30 @@ fun DriversScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (drivers.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("No hay choferes cargados.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { showAdd = true }, shape = RoundedCornerShape(10.dp)) {
-                        Text("Agregar primer chofer")
-                    }
-                }
-            }
+            EmptyStateView(
+                icon = Icons.Default.DirectionsCar,
+                title = "Sin choferes cargados",
+                subtitle = "Sumá los choferes de tu flota para asignar traslados en 1 toque.",
+                actionLabel = "Agregar chofer",
+                onAction = { showAdd = true }
+            )
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(drivers, key = { it.id }) { drv ->
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
+                    MoveFlowCard {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            BrandLogoBox(companyName = drv.name, logoUrl = null, size = 40.dp, cornerRadius = 12.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(drv.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(
-                                    "${drv.vehicleType} · ${drv.vehicleModel ?: "Vehículo"} ${drv.licensePlate ?: ""}".trim(),
+                                    "${drv.vehicleType.replace("_", " ")} · ${drv.vehicleModel ?: "Vehículo"} ${drv.licensePlate ?: ""}".trim(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 13.sp
                                 )
@@ -76,7 +71,7 @@ fun DriversScreen(
                                     Text("+$it", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                                 }
                             }
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (!drv.phone.isNullOrBlank()) {
                                     IconButton(onClick = {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${drv.phone}")))
@@ -199,87 +194,74 @@ fun SettingsScreen(
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            listOf(
+        // Barra segmentada simétrica 25% / 25% / 25% / 25%
+        SegmentedBar(
+            items = listOf(
                 "general" to "General",
                 "brand" to "Mi Marca",
                 "integrations" to "Servicios",
                 "privacy" to "Datos"
-            ).forEach { (id, label) ->
-                FilterChip(
-                    selected = section == id,
-                    onClick = { section = id },
-                    label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                )
-            }
-        }
+            ),
+            selectedId = section,
+            onSelect = { section = it },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (section) {
                 "general" -> {
-                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Estado del servidor 24/7", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text(
-                                "WhatsApp: " + if (health?.waConnected == true) "Conectado (${health.waPhone ?: "OK"})" else "Desconectado",
-                                color = if (health?.waConnected == true) MonitGreen else MonitAmber,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                "Telegram: " + if (health?.telegramConfigured == true) "@${health.telegramBot ?: "activo"}" else "Sin configurar",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp
-                            )
-                        }
+                    MoveFlowCard {
+                        Text("Estado del servidor 24/7", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            "WhatsApp: " + if (health?.waConnected == true) "Conectado (${health.waPhone ?: "OK"})" else "Desconectado",
+                            color = if (health?.waConnected == true) MonitGreen else MonitAmber,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Telegram: " + if (health?.telegramConfigured == true) "@${health.telegramBot ?: "activo"}" else "Sin configurar",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp
+                        )
                     }
 
-                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Operación", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            SettingSwitchRow("Central 24/7 activa", "Atiende consultas entrantes automáticamente", settings?.centralEnabled ?: true, onToggleCentral)
-                            SettingSwitchRow("Doble Control (preaprobación)", "Pide tu OK antes de enviar presupuestos", settings?.requirePreapprovalAll ?: true, onTogglePreapproval)
-                            SettingSwitchRow("Notificaciones 24/7 sin Google Play", "Alertas en vivo desde el servidor", bgNotifyEnabled, onToggleBgNotify)
-                            SettingSwitchRow("Modo oscuro", "Tema nocturno nativo", darkMode, onToggleDarkMode)
-                        }
+                    MoveFlowCard {
+                        Text("Operación", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        SettingSwitchRow("Central 24/7 activa", "Atiende consultas entrantes automáticamente", settings?.centralEnabled ?: true, onToggleCentral)
+                        SettingSwitchRow("Doble Control (preaprobación)", "Pide tu OK antes de enviar presupuestos", settings?.requirePreapprovalAll ?: true, onTogglePreapproval)
+                        SettingSwitchRow("Notificaciones 24/7 sin Google Play", "Alertas en vivo desde el servidor", bgNotifyEnabled, onToggleBgNotify)
+                        SettingSwitchRow("Modo oscuro", "Tema nocturno nativo", darkMode, onToggleDarkMode)
                     }
 
-                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("MoveFlow · App Nativa", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text(
-                                "Versión instalada: v${BuildConfig.VERSION_NAME} (código ${BuildConfig.VERSION_CODE})",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp
-                            )
-                            val ver = appVersion
-                            if (ver != null && ver.available && ver.versionCode > BuildConfig.VERSION_CODE) {
-                                Button(
-                                    onClick = onInstallUpdate,
-                                    enabled = !updatingApk,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text(if (updatingApk) "Descargando actualización…" else "Instalar v${ver.versionName}")
-                                }
-                            } else {
-                                Text("Tenés la última versión instalada.", color = MonitGreen, fontSize = 12.sp)
+                    MoveFlowCard {
+                        Text("MoveFlow · App Nativa", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            "Versión instalada: v${BuildConfig.VERSION_NAME} (código ${BuildConfig.VERSION_CODE})",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp
+                        )
+                        val ver = appVersion
+                        if (ver != null && ver.available && ver.versionCode > BuildConfig.VERSION_CODE) {
+                            Button(
+                                onClick = onInstallUpdate,
+                                enabled = !updatingApk,
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(if (updatingApk) "Descargando actualización…" else "Instalar v${ver.versionName}", fontWeight = FontWeight.Bold)
                             }
+                        } else {
+                            Text("Tenés la última versión instalada.", color = MonitGreen, fontSize = 12.sp)
                         }
                     }
 
-                    OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(12.dp)) {
                         Text("Cerrar sesión", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -288,68 +270,66 @@ fun SettingsScreen(
                     var nameDraft by remember(branding.name) { mutableStateOf(branding.name) }
                     var colorDraft by remember(branding.accentColor) { mutableStateOf(branding.accentColor) }
 
-                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Personalización de tu empresa", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text(
-                                "El nombre, logo y color que elijas reemplazan la apariencia diaria de MoveFlow para que la app sea 100% tuya.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp
-                            )
+                    MoveFlowCard {
+                        Text("Personalización de tu empresa", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            "El nombre, logo y color que elijas reemplazan la apariencia diaria de MoveFlow para que la app sea 100% tuya.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
 
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                BrandLogoBox(companyName = nameDraft, logoUrl = branding.logoUrl, size = 56.dp, cornerRadius = 14.dp)
-                                OutlinedButton(onClick = onPickLogo, shape = RoundedCornerShape(10.dp)) {
-                                    Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Subir logo")
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            BrandLogoBox(companyName = nameDraft, logoUrl = branding.logoUrl, size = 56.dp, cornerRadius = 14.dp)
+                            OutlinedButton(onClick = onPickLogo, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(44.dp)) {
+                                Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Subir logo")
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = nameDraft,
+                            onValueChange = { nameDraft = it },
+                            label = { Text("Nombre visible de tu empresa") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        Text("Color principal", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            BrandPresetColors.forEach { (hex, _) ->
+                                val c = parseHexColor(hex)
+                                val isSel = colorDraft.equals(hex, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(c)
+                                        .then(if (isSel) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                                        .clickable { colorDraft = hex },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSel) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
                             }
+                        }
 
-                            OutlinedTextField(
-                                value = nameDraft,
-                                onValueChange = { nameDraft = it },
-                                label = { Text("Nombre visible de tu empresa") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
-                            )
+                        Button(
+                            onClick = { onSaveBranding(nameDraft.trim(), colorDraft) },
+                            enabled = nameDraft.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) { Text("Guardar apariencia", fontWeight = FontWeight.Bold) }
 
-                            Text("Color principal", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                BrandPresetColors.forEach { (hex, _) ->
-                                    val c = parseHexColor(hex)
-                                    val isSel = colorDraft.equals(hex, ignoreCase = true)
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(c)
-                                            .then(if (isSel) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
-                                            .clickable { colorDraft = hex },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isSel) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-
-                            Button(
-                                onClick = { onSaveBranding(nameDraft.trim(), colorDraft) },
-                                enabled = nameDraft.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { Text("Guardar apariencia", fontWeight = FontWeight.Bold) }
-
-                            OutlinedButton(
-                                onClick = onCreateBrandedShortcut,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.AppShortcut, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Acceso directo en inicio con mi logo", textAlign = TextAlign.Center)
-                            }
+                        OutlinedButton(
+                            onClick = onCreateBrandedShortcut,
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.AppShortcut, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Acceso directo en inicio con mi logo", textAlign = TextAlign.Center)
                         }
                     }
                 }
@@ -370,37 +350,37 @@ fun SettingsScreen(
                     providers.forEach { (key, info) ->
                         val item = integrations.firstOrNull { it.provider == key }
                             ?: IntegrationItem(key, false, false, emptyMap())
-                        Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(info.first, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                    Text(
-                                        if (item.configured) "Configurado" else "Sin configurar",
-                                        color = if (item.configured) MonitGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Text(info.second, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { editProvider = item },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                    ) { Text("Configurar", fontSize = 12.sp) }
-                                    if (item.configured) {
-                                        OutlinedButton(
-                                            onClick = { onTestIntegration(key) },
-                                            shape = RoundedCornerShape(8.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                        ) { Text("Probar", fontSize = 12.sp) }
-                                        TextButton(onClick = { onDeleteIntegration(key) }) {
-                                            Text("Quitar", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                                        }
+                        MoveFlowCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(info.first, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                Text(
+                                    if (item.configured) "Configurado" else "Sin configurar",
+                                    color = if (item.configured) MonitGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(info.second, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { editProvider = item },
+                                    modifier = Modifier.height(40.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp)
+                                ) { Text("Configurar", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                if (item.configured) {
+                                    OutlinedButton(
+                                        onClick = { onTestIntegration(key) },
+                                        modifier = Modifier.height(40.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp)
+                                    ) { Text("Probar", fontSize = 12.sp) }
+                                    TextButton(onClick = { onDeleteIntegration(key) }, modifier = Modifier.height(40.dp)) {
+                                        Text("Quitar", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -409,33 +389,31 @@ fun SettingsScreen(
                 }
 
                 "privacy" -> {
-                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Control total de tus datos", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text(
-                                "Podés exportar toda la actividad de tu empresa o eliminar registros libremente en cualquier momento.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp
-                            )
-                            Button(onClick = onExportData, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Descargar respaldo (.zip)", textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(onClick = { onPurgeOlder(30) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-                                Text("Borrar historial mayor a 30 días", textAlign = TextAlign.Center)
-                            }
-                            OutlinedButton(onClick = { showPurgeAllDialog = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-                                Text("Vaciar toda la actividad", color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
-                            }
-                            if (branding.id != 1) {
-                                Button(
-                                    onClick = { showDeleteAccountDialog = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                ) { Text("Eliminar cuenta de empresa definitivamente") }
-                            }
+                    MoveFlowCard {
+                        Text("Control total de tus datos", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            "Podés exportar toda la actividad de tu empresa o eliminar registros libremente en cualquier momento.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                        Button(onClick = onExportData, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Descargar respaldo (.zip)", textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(onClick = { onPurgeOlder(30) }, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(12.dp)) {
+                            Text("Borrar historial mayor a 30 días", textAlign = TextAlign.Center)
+                        }
+                        OutlinedButton(onClick = { showPurgeAllDialog = true }, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(12.dp)) {
+                            Text("Vaciar toda la actividad", color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (branding.id != 1) {
+                            Button(
+                                onClick = { showDeleteAccountDialog = true },
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                            ) { Text("Eliminar cuenta de empresa", fontWeight = FontWeight.Bold) }
                         }
                     }
                 }

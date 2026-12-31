@@ -365,6 +365,20 @@ private fun MainShell(
                                 .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo eliminar") }
                         }
                     },
+                    onDeleteCustomer = { custId ->
+                        scope.launch {
+                            runCatching { api.deleteCustomer(token, custId) }
+                                .onSuccess {
+                                    if (selectedCustomer?.id == custId) {
+                                        selectedCustomer = null
+                                        activeMessages = emptyList()
+                                    }
+                                    snackbar.showSnackbar("Cliente y conversación eliminados")
+                                    refreshAll(silent = true)
+                                }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "No se pudo eliminar") }
+                        }
+                    },
                     onOpenCustomerChat = { custId ->
                         activeTab = 1
                         scope.launch {
