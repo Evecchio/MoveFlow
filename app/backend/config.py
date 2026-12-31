@@ -52,6 +52,11 @@ class Settings:
     BACKEND_PORT: int = _int("BACKEND_PORT", 8000)
     PUBLIC_URL: str = os.getenv("PUBLIC_URL", "http://localhost:8000").rstrip("/")
 
+    # App Android nativa (TWA) distribuida sin Google Play
+    ANDROID_DIR: Path = APP_DIR / "data" / "android"
+    ANDROID_PACKAGE_ID: str = os.getenv("ANDROID_PACKAGE_ID", "ar.com.monittour.central").strip()
+    ANDROID_SHA256_FINGERPRINTS: str = os.getenv("ANDROID_SHA256_FINGERPRINTS", "").strip()
+
     # Auth CRM
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "sergio@monit-tour.com.ar")
     ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "monit2026")
@@ -107,3 +112,4 @@ settings = Settings()
 settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
 settings.BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
 settings.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+settings.ANDROID_DIR.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,47 @@
+{
+  "packageId": "ar.com.monittour.central",
+  "host": "192.168.1.2.nip.io",
+  "name": "Monit Tour — Central Operativa",
+  "launcherName": "Monit Tour",
+  "display": "standalone",
+  "themeColor": "#0B1220",
+  "themeColorDark": "#0B1220",
+  "navigationColor": "#0B1220",
+  "navigationColorDark": "#0B1220",
+  "navigationDividerColor": "#0B1220",
+  "navigationDividerColorDark": "#0B1220",
+  "backgroundColor": "#0B1220",
+  "enableNotifications": true,
+  "startUrl": "/?app=android&v=1",
+  "iconUrl": "https://192.168.1.2.nip.io/icons/icon-512.png",
+  "maskableIconUrl": "https://192.168.1.2.nip.io/icons/maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./monit-tour-release.jks",
+    "alias": "monittour"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "monit-tour-builder",
+  "webManifestUrl": "https://192.168.1.2.nip.io/manifest.webmanifest",
+  "fallbackType": "webview",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://192.168.1.2.nip.io/",
+  "minSdkVersion": 24,
+  "orientation": "portrait",
+  "fingerprints": [
+    {
+      "name": "release",
+      "value": "ED:3B:2D:60:00:47:C9:C7:D0:CF:17:3E:98:2F:77:8B:B7:8F:AE:18:2A:1D:CF:5F:DB:33:2C:58:B4:D4:81:91"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": []
+}

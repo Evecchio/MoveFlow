@@ -35,3 +35,13 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
+
+# App Android (keystore privado, credenciales de firma y compilados)
+app/android/*.jks
+app/android/*.keystore
+app/android/.signing.env
+app/android/node_modules/
+app/android/twa-project/
+app/data/android/
+app/backups/*.jks
+app/backups/*.signing.env

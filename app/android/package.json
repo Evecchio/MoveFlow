@@ -1,0 +1,1 @@
+{"name":"monit-tour-android","private":true,"type":"module","description":"Generador del APK TWA de Monit Tour (distribucion sin Google Play)","devDependencies":{"@bubblewrap/core":"^1.28.1"}}

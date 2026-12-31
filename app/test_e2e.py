@@ -242,6 +242,24 @@ def run_all() -> None:
             m = client.get("/api/admin/metrics/weekly", headers=headers)
             _assert(m.status_code == 200 and "total_inquiries" in m.json(), "Resumen semanal /api/admin/metrics/weekly OK")
 
+            # Endpoints de App Android nativa (TWA sin Google Play)
+            al = client.get("/.well-known/assetlinks.json")
+            _assert(al.status_code == 200 and isinstance(al.json(), list), "Digital Asset Links /.well-known/assetlinks.json OK")
+            av = client.get("/api/app/version")
+            _assert(av.status_code == 200 and "package_id" in av.json() and "apk_url" in av.json(), "Metadata /api/app/version OK")
+            dl_page = client.get("/app")
+            _assert(dl_page.status_code == 200 and "monit-tour.apk" in dl_page.text, "Página de descarga /app OK")
+            off_page = client.get("/offline.html")
+            _assert(off_page.status_code == 200, "Página /offline.html OK")
+            if av.json().get("available"):
+                apk_resp = client.get(av.json()["apk_url"])
+                _assert(
+                    apk_resp.status_code == 200
+                    and apk_resp.headers.get("content-type", "").startswith("application/vnd.android.package-archive")
+                    and apk_resp.content[:2] == b"PK",
+                    f"Descarga de APK {av.json()['apk_url']} OK ({len(apk_resp.content)} bytes)",
+                )
+
             # Backup restaurable check
             backups_dir = APP_DIR / "backups"
             gz_files = sorted(backups_dir.glob("*.sql.gz"))

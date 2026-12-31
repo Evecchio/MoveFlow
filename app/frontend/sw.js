@@ -1,6 +1,7 @@
-/* Monit Tour — Service Worker (PWA v10 + Web Push Notifications) */
-const CACHE_NAME = "monit-tour-pwa-v10";
-const PRECACHE = ["/", "/styles.css?v=8", "/app.js?v=16", "/manifest.webmanifest"];
+/* Monit Tour — Service Worker (PWA v11 + Web Push + fallback offline para la app Android) */
+const CACHE_NAME = "monit-tour-pwa-v11";
+const OFFLINE_URL = "/offline.html";
+const PRECACHE = ["/", "/styles.css?v=8", "/app.js?v=17", "/manifest.webmanifest", OFFLINE_URL, "/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -20,7 +21,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/")) {
+  if (event.request.method !== "GET" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/") || url.pathname.startsWith("/app/") || url.pathname.startsWith("/.well-known/")) {
     return;
   }
   event.respondWith(
@@ -32,7 +33,14 @@ self.addEventListener("fetch", (event) => {
         }
         return resp;
       })
-      .catch(() => caches.match(event.request))
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === "navigate") {
+          return (await caches.match("/", { ignoreSearch: true })) || caches.match(OFFLINE_URL);
+        }
+        return Response.error();
+      })
   );
 });
 

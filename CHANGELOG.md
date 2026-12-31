@@ -4,6 +4,13 @@ Todos los cambios relevantes del proyecto (comercial, arquitectura y aplicación
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y sirve tanto para el historial en Git como para los snapshots hacia NotebookLM.
 
 ## [Unreleased]
+### Agregado
+- **App Android nativa (TWA) distribuida sin Google Play:**
+  - Endpoints en `app/backend/main.py`: `/.well-known/assetlinks.json` (Digital Asset Links), `/api/app/version`, `/app` (página de descarga `descargar.html`), `/app/monit-tour.apk` y `/offline.html`.
+  - Íconos `maskable` (`maskable-192.png`, `maskable-512.png`), actualización de `manifest.webmanifest`, caché offline en `sw.js` (v11) y aviso automático de nueva versión dentro de la app en `app/frontend/app.js`.
+  - Generador `@bubblewrap/core` (`app/android/generate.mjs`) y pipeline automatizado `scripts/build_android_apk.ps1` (keystore propio fuera de Git, Gradle release, `zipalign`, `apksigner`, publicación de `assetlinks.json`/`release.json` e instalación opcional vía ADB).
+  - Fallback `sslip.io` y guía de publicación de APK en `app/deploy_vps.sh` y `app/README_VPS.md`, documentación operativa en `04_plan_tecnico/app_android_sin_play.md` y `ADR-004` en `DECISIONS.md`.
+  - Pruebas E2E para los nuevos endpoints en `app/test_e2e.py`.
 
 ## [0.1.0-baseline] - 2026-12-27
 ### Agregado

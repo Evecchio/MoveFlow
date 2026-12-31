@@ -2321,6 +2321,85 @@ async def simulate_event(
 app.mount("/uploads", StaticFiles(directory=str(settings.UPLOADS_DIR)), name="uploads")
 
 
+# ---------------------------------------------------------------------------
+# App Android nativa (TWA) — distribución directa sin Google Play
+# ---------------------------------------------------------------------------
+ANDROID_APK_NAME = "monit-tour.apk"
+
+
+def _read_android_json(name: str) -> Any:
+    target = settings.ANDROID_DIR / name
+    if not target.exists():
+        return None
+    try:
+        return json.loads(target.read_text(encoding="utf-8"))
+    except Exception:
+        logger.warning("No se pudo leer %s", target)
+        return None
+
+
+@app.get("/.well-known/assetlinks.json")
+def serve_assetlinks():
+    """Digital Asset Links: habilita que el APK abra a pantalla completa (sin barra de URL)."""
+    data = _read_android_json("assetlinks.json")
+    if data is None:
+        fingerprints = [f.strip().upper() for f in settings.ANDROID_SHA256_FINGERPRINTS.split(",") if f.strip()]
+        data = (
+            [
+                {
+                    "relation": ["delegate_permission/common.handle_all_urls"],
+                    "target": {
+                        "namespace": "android_app",
+                        "package_name": settings.ANDROID_PACKAGE_ID,
+                        "sha256_cert_fingerprints": fingerprints,
+                    },
+                }
+            ]
+            if fingerprints
+            else []
+        )
+    return JSONResponse(data, headers={"Cache-Control": "public, max-age=300"})
+
+
+@app.get("/api/app/version")
+def android_app_version():
+    release = _read_android_json("release.json") or {}
+    apk_exists = (settings.ANDROID_DIR / ANDROID_APK_NAME).exists()
+    return {
+        "available": bool(release) and apk_exists,
+        "package_id": settings.ANDROID_PACKAGE_ID,
+        "version_code": int(release.get("version_code", 0) or 0),
+        "version_name": release.get("version_name", ""),
+        "notes": release.get("notes", ""),
+        "published_at": release.get("published_at", ""),
+        "sha256": release.get("sha256", ""),
+        "apk_url": f"/app/{ANDROID_APK_NAME}",
+    }
+
+
+@app.get(f"/app/{ANDROID_APK_NAME}")
+def download_android_apk():
+    target = settings.ANDROID_DIR / ANDROID_APK_NAME
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Todavía no hay una versión de la app publicada")
+    return FileResponse(
+        target,
+        media_type="application/vnd.android.package-archive",
+        filename=ANDROID_APK_NAME,
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/app")
+def serve_android_download_page():
+    return FileResponse(FRONTEND_DIR / "descargar.html", media_type="text/html")
+
+
+@app.get("/offline.html")
+def serve_offline():
+    return FileResponse(FRONTEND_DIR / "offline.html", media_type="text/html")
+
+
 @app.get("/widget.js")
 def serve_widget():
     return FileResponse(FRONTEND_DIR / "widget.js", media_type="application/javascript")

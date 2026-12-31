@@ -91,7 +91,7 @@
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
-    if (!isStandalone && !localStorage.getItem("monit_install_dismissed")) {
+    if (!isStandalone && !isAndroidApp && !localStorage.getItem("monit_install_dismissed") && !$("install-banner").dataset.mode) {
       $("install-banner").hidden = false;
     }
   });
@@ -104,7 +104,69 @@
     }
   }
 
+  // =========================================================================
+  // App Android nativa (TWA, sin Google Play): deteccion + aviso de version
+  // La TWA abre /?app=android&v=<versionCode>; sessionStorage evita confundir
+  // la app con Chrome comun (ambos comparten localStorage del mismo dominio).
+  // =========================================================================
+  const isAndroid = /android/i.test(navigator.userAgent);
+  (() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("app") === "android") {
+      sessionStorage.setItem("monit_android_app_v", params.get("v") || "1");
+      history.replaceState(null, "", location.pathname + location.hash);
+    } else if (document.referrer.startsWith("android-app://") && !sessionStorage.getItem("monit_android_app_v")) {
+      sessionStorage.setItem("monit_android_app_v", "1");
+    }
+  })();
+  const androidAppVersion = parseInt(sessionStorage.getItem("monit_android_app_v") || "0", 10) || 0;
+  const isAndroidApp = androidAppVersion > 0;
+  if (isAndroidApp) document.documentElement.classList.add("is-android-app");
+
+  async function checkAndroidAppBanner() {
+    if (!isAndroid) return;
+    let info;
+    try {
+      const resp = await fetch("/api/app/version", { cache: "no-store" });
+      info = await resp.json();
+    } catch {
+      return;
+    }
+    if (!info || !info.available) return;
+    const banner = $("install-banner");
+    const btn = $("btn-install-pwa");
+    if (!banner || !btn) return;
+
+    if (isAndroidApp) {
+      const dismissedFor = localStorage.getItem("monit_update_dismissed");
+      if (info.version_code > androidAppVersion && dismissedFor !== String(info.version_code)) {
+        banner.querySelector("strong").textContent = `Nueva versión de la app (${info.version_name})`;
+        $("install-banner-desc").textContent = info.notes || "Descargala e instalala encima de la actual. No se pierden datos.";
+        btn.textContent = "Actualizar";
+        btn.dataset.apkUrl = info.apk_url;
+        banner.dataset.mode = "update";
+        banner.dataset.versionCode = String(info.version_code);
+        banner.hidden = false;
+      }
+      return;
+    }
+
+    if (!isStandalone && !localStorage.getItem("monit_install_dismissed")) {
+      banner.querySelector("strong").textContent = "Instalá la app de Monit Tour";
+      $("install-banner-desc").textContent = "App Android con notificaciones, sin pasar por Google Play.";
+      btn.textContent = "Descargar App";
+      btn.dataset.apkUrl = "/app";
+      banner.dataset.mode = "apk";
+      banner.hidden = false;
+    }
+  }
+
   $("btn-install-pwa")?.addEventListener("click", async () => {
+    const apkUrl = $("btn-install-pwa").dataset.apkUrl;
+    if (apkUrl) {
+      window.location.href = apkUrl;
+      return;
+    }
     if (state.deferredInstallPrompt) {
       state.deferredInstallPrompt.prompt();
       const { outcome } = await state.deferredInstallPrompt.userChoice;
@@ -118,8 +180,13 @@
   });
 
   $("btn-dismiss-install")?.addEventListener("click", () => {
-    $("install-banner").hidden = true;
-    localStorage.setItem("monit_install_dismissed", "1");
+    const banner = $("install-banner");
+    banner.hidden = true;
+    if (banner.dataset.mode === "update") {
+      localStorage.setItem("monit_update_dismissed", banner.dataset.versionCode || "");
+    } else {
+      localStorage.setItem("monit_install_dismissed", "1");
+    }
   });
 
   // =========================================================================
@@ -278,6 +345,7 @@
     $("login-view").hidden = true;
     $("crm-shell").hidden = false;
     checkIOSInstallBanner();
+    checkAndroidAppBanner();
     loadAll();
     connectAdminWS();
     if (state.qrTimer) clearInterval(state.qrTimer);

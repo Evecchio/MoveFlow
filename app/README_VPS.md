@@ -24,7 +24,17 @@ Este paquete permite correr **Monit Tour** 24/7 en cualquier VPS Linux (Ubuntu 2
      ```
    - Si **no** tenés dominio propio todavía, el script configura automáticamente `https://<TU_IP>.nip.io` con certificado SSL/HTTPS real de Let's Encrypt.
 
-3. Abrí la URL HTTPS en Chrome (Android) o Safari (iOS) → **Instalar aplicación / Agregar a inicio** y activá las notificaciones Push en **Ajustes**.
+3. Abrí la URL HTTPS en Chrome (Android) o Safari (iOS), o distribuí el **APK Android nativo** sin pasar por Google Play:
+   - Desde tu PC Windows (con la IP pública del VPS):
+     ```powershell
+     .\scripts\build_android_apk.ps1 -Domain "<TU_IP_VPS>.nip.io" -VersionName "1.0.0"
+     ```
+   - Subí la carpeta generada `app/data/android/` al VPS (incluye `monit-tour.apk`, `release.json` y `assetlinks.json`):
+     ```powershell
+     scp .\app\data\android\* root@TU_IP_VPS:/opt/monittour/data/android/
+     ```
+   - Enviá `https://<TU_IP_VPS>.nip.io/app` por WhatsApp a Sergio y a los choferes para instalar la app directo en Android.
+   - *(Si alguna vez `nip.io` alcanza el límite semanal de certificados de Let's Encrypt, corré `DNS_PROVIDER=sslip.io ./deploy_vps.sh` y compilá el APK con `-Domain "<TU_IP_VPS>.sslip.io"`.)*
 
 ## Comandos útiles en la VPS
 - Ver logs en vivo: `docker compose logs -f`
