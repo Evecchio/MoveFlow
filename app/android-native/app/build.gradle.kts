@@ -24,7 +24,7 @@ android {
         buildConfigField(
             "String",
             "INSTALLER_SCRIPT_URL",
-            "\"https://raw.githubusercontent.com/fvision/moveflow/main/app/install_moveflow.sh\""
+            "\"https://raw.githubusercontent.com/Evecchio/MoveFlow/main/app/install_moveflow.sh\""
         )
     }
 

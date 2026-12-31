@@ -174,6 +174,9 @@ fun SettingsScreen(
     appVersion: AppVersionInfo?,
     updatingApk: Boolean,
     onOpenServerSetup: () -> Unit,
+    onOpenPricing: () -> Unit,
+    onOpenWaQr: () -> Unit,
+    onChangePassword: (current: String, next: String) -> Unit,
     onSaveBranding: (name: String, accentHex: String) -> Unit,
     onPickLogo: () -> Unit,
     onCreateBrandedShortcut: () -> Unit,
@@ -195,6 +198,7 @@ fun SettingsScreen(
     var editProvider by remember { mutableStateOf<IntegrationItem?>(null) }
     var showPurgeAllDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showChangePassDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Barra segmentada simétrica 25% / 25% / 25% / 25%
@@ -242,12 +246,34 @@ fun SettingsScreen(
                         }
                         OutlinedButton(
                             onClick = onOpenServerSetup,
-                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Configurar, migrar o crear VPS propio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onOpenWaQr,
+                                modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("WhatsApp QR", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenPricing,
+                                modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Icon(Icons.Default.AttachMoney, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Tarifario", fontSize = 12.sp)
+                            }
                         }
                     }
 
@@ -281,7 +307,17 @@ fun SettingsScreen(
                         }
                     }
 
-                    OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(12.dp)) {
+                    OutlinedButton(
+                        onClick = { showChangePassDialog = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Cambiar contraseña", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), shape = RoundedCornerShape(12.dp)) {
                         Text("Cerrar sesión", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -388,10 +424,18 @@ fun SettingsScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = { editProvider = item },
-                                    modifier = Modifier.height(40.dp),
+                                    modifier = Modifier.heightIn(min = 40.dp),
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 16.dp)
+                                    contentPadding = PaddingValues(horizontal = 14.dp)
                                 ) { Text("Configurar", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                if (key == "whatsapp") {
+                                    OutlinedButton(
+                                        onClick = onOpenWaQr,
+                                        modifier = Modifier.heightIn(min = 40.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp)
+                                    ) { Text("Ver QR", fontSize = 12.sp) }
+                                }
                                 if (item.configured) {
                                     OutlinedButton(
                                         onClick = { onTestIntegration(key) },
@@ -477,6 +521,16 @@ fun SettingsScreen(
             onConfirm = { typed ->
                 showDeleteAccountDialog = false
                 onDeleteTenant(typed)
+            }
+        )
+    }
+
+    if (showChangePassDialog) {
+        ChangePasswordDialog(
+            onDismiss = { showChangePassDialog = false },
+            onSubmit = { cur, nxt ->
+                showChangePassDialog = false
+                onChangePassword(cur, nxt)
             }
         )
     }

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -110,8 +110,17 @@ def build_moveflow_router(create_access_token, require_admin):
     # ------------------------------------------------------------------
     # Registro autogestionado de nuevas empresas (Onboarding MoveFlow)
     # ------------------------------------------------------------------
+    _reg_hits: dict[str, list[float]] = {}
+
     @router.post("/api/auth/register-tenant")
-    def register_tenant(payload: RegisterTenantRequest, db: Session = Depends(get_db)):
+    def register_tenant(payload: RegisterTenantRequest, request: Request, db: Session = Depends(get_db)):
+        ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")).split(",")[0].strip()
+        now = time.time()
+        hits = [t for t in _reg_hits.get(ip, []) if now - t < 60]
+        if len(hits) >= 10:
+            raise HTTPException(status_code=429, detail="Demasiados registros desde esta IP. Esperá un minuto.")
+        hits.append(now)
+        _reg_hits[ip] = hits
         company = payload.company_name.strip()
         email = payload.email.strip().lower()
         if len(company) < 2:

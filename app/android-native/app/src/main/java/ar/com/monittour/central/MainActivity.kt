@@ -214,7 +214,12 @@ private fun MainShell(
     var crmOverview by remember { mutableStateOf<CrmOverviewInfo?>(null) }
     var selectedProfile by remember { mutableStateOf<CrmCustomerDetail?>(null) }
     var drivers by remember { mutableStateOf<List<DriverItem>>(emptyList()) }
+    var pricingRules by remember { mutableStateOf<List<PricingRuleItem>>(emptyList()) }
     var integrations by remember { mutableStateOf<List<IntegrationItem>>(emptyList()) }
+    var showPricingScreen by remember { mutableStateOf(false) }
+    var showWaQrDialog by remember { mutableStateOf(false) }
+    var waStatus by remember { mutableStateOf<WaStatusInfo?>(null) }
+    var waLoading by remember { mutableStateOf(false) }
     var health by remember { mutableStateOf<HealthInfo?>(null) }
     var systemStatus by remember { mutableStateOf<SystemStatusInfo?>(null) }
     var settings by remember { mutableStateOf<AdminSettingsInfo?>(null) }
@@ -250,6 +255,7 @@ private fun MainShell(
             runCatching { api.getCrmCustomers(token) }.getOrNull()?.let { crmCustomers = it }
             runCatching { api.getCrmOverview(token) }.getOrNull()?.let { crmOverview = it }
             drivers = api.getDrivers(token)
+            runCatching { api.getPricing(token) }.getOrNull()?.let { pricingRules = it }
             health = api.getHealth()
             runCatching { api.getSystemStatus(token) }.getOrNull()?.let { systemStatus = it }
             settings = api.getSettings(token)
@@ -280,6 +286,65 @@ private fun MainShell(
 
     LaunchedEffect(Unit) {
         LiveEventBus.events.collect { refreshAll(silent = true) }
+    }
+
+    if (showPricingScreen) {
+        PricingManagerScreen(
+            rules = pricingRules,
+            currency = branding.currency,
+            onBack = { showPricingScreen = false },
+            onSaveRule = { id, zone, vt, base, perKm, cur ->
+                scope.launch {
+                    runCatching { api.savePricingRule(token, id, zone, vt, base, perKm, cur) }
+                        .onSuccess {
+                            snackbar.showSnackbar("Tarifa guardada")
+                            runCatching { api.getPricing(token) }.getOrNull()?.let { pricingRules = it }
+                        }
+                        .onFailure { snackbar.showSnackbar(it.message ?: "Error al guardar tarifa") }
+                }
+            },
+            onDeleteRule = { ruleId ->
+                scope.launch {
+                    runCatching { api.deletePricingRule(token, ruleId) }
+                        .onSuccess {
+                            snackbar.showSnackbar("Tarifa eliminada")
+                            runCatching { api.getPricing(token) }.getOrNull()?.let { pricingRules = it }
+                        }
+                        .onFailure { snackbar.showSnackbar(it.message ?: "Error al eliminar tarifa") }
+                }
+            }
+        )
+        return
+    }
+
+    if (showWaQrDialog) {
+        LaunchedEffect(Unit) {
+            waLoading = true
+            waStatus = runCatching { api.getWhatsappStatus(token) }.getOrNull()
+            waLoading = false
+        }
+        WhatsappQrDialog(
+            waStatus = waStatus,
+            loading = waLoading,
+            onRefresh = {
+                scope.launch {
+                    waLoading = true
+                    waStatus = runCatching { api.getWhatsappStatus(token) }.getOrNull()
+                    waLoading = false
+                }
+            },
+            onLogoutWa = {
+                scope.launch {
+                    waLoading = true
+                    runCatching { api.logoutWhatsapp(token) }
+                    delay(1500)
+                    waStatus = runCatching { api.getWhatsappStatus(token) }.getOrNull()
+                    waLoading = false
+                    refreshAll(silent = true)
+                }
+            },
+            onDismiss = { showWaQrDialog = false }
+        )
     }
 
     Scaffold(
@@ -526,6 +591,15 @@ private fun MainShell(
                     appVersion = appVersion,
                     updatingApk = updatingApk,
                     onOpenServerSetup = onOpenServerSetup,
+                    onOpenPricing = { showPricingScreen = true },
+                    onOpenWaQr = { showWaQrDialog = true },
+                    onChangePassword = { cur, nxt ->
+                        scope.launch {
+                            runCatching { api.changePassword(token, cur, nxt) }
+                                .onSuccess { snackbar.showSnackbar("Contraseña actualizada") }
+                                .onFailure { snackbar.showSnackbar(it.message ?: "Error al cambiar contraseña") }
+                        }
+                    },
                     onSaveBranding = { name, color ->
                         scope.launch {
                             runCatching { api.updateBranding(token, name, color) }

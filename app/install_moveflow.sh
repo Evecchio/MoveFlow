@@ -3,14 +3,14 @@ set -euo pipefail
 
 # MoveFlow — Instalador universal de 1 línea para cualquier VPS Ubuntu/Debian (Zero-Ops)
 # Uso:
-#   curl -fsSL https://raw.githubusercontent.com/<TU_ORG>/moveflow/main/app/install_moveflow.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/Evecchio/MoveFlow/main/app/install_moveflow.sh | sudo bash
 # Variables opcionales:
-#   MOVEFLOW_REPO_URL  URL del repositorio Git (default: https://github.com/fvision/moveflow.git)
+#   MOVEFLOW_REPO_URL  URL del repositorio Git (default: https://github.com/Evecchio/MoveFlow.git)
 #   VPS_DOMAIN         Dominio propio (si se omite, configura <IP>.nip.io con HTTPS gratis automático)
 #   INSTALL_DIR        Directorio destino (default: /opt/moveflow)
 
 INSTALL_DIR="${INSTALL_DIR:-/opt/moveflow}"
-REPO_URL="${MOVEFLOW_REPO_URL:-https://github.com/fvision/moveflow.git}"
+REPO_URL="${MOVEFLOW_REPO_URL:-https://github.com/Evecchio/MoveFlow.git}"
 
 echo "==> [1/5] Verificando Docker y Git..."
 if ! command -v docker >/dev/null 2>&1; then

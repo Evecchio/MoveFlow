@@ -171,6 +171,22 @@ data class SystemStatusInfo(
     val tenantCustomers: Int
 )
 
+data class PricingRuleItem(
+    val id: Int,
+    val zoneOrService: String,
+    val vehicleType: String,
+    val basePrice: Double,
+    val perKmExtra: Double,
+    val currency: String
+)
+
+data class WaStatusInfo(
+    val connected: Boolean,
+    val status: String,
+    val phone: String?,
+    val qrDataUrl: String?
+)
+
 private fun JSONObject.strOrNull(key: String): String? {
     if (!has(key) || isNull(key)) return null
     val v = optString(key, "").trim()
@@ -377,6 +393,22 @@ object JsonParsers {
         tenantsCount = obj.optInt("tenants_count", 1),
         tenantBookings = obj.optInt("tenant_bookings", 0),
         tenantCustomers = obj.optInt("tenant_customers", 0)
+    )
+
+    fun parsePricingRule(obj: JSONObject): PricingRuleItem = PricingRuleItem(
+        id = obj.optInt("id"),
+        zoneOrService = obj.optString("zone_or_service", ""),
+        vehicleType = obj.optString("vehicle_type", "auto"),
+        basePrice = obj.optDouble("base_price", 0.0),
+        perKmExtra = obj.optDouble("per_km_extra", 0.0),
+        currency = obj.optString("currency", "ARS")
+    )
+
+    fun parseWaStatus(obj: JSONObject): WaStatusInfo = WaStatusInfo(
+        connected = obj.optBoolean("connected", false),
+        status = obj.optString("status", "disconnected"),
+        phone = obj.strOrNull("phone"),
+        qrDataUrl = obj.strOrNull("qr_data_url")
     )
 
     fun <T> mapArray(arr: JSONArray?, mapper: (JSONObject) -> T): List<T> {

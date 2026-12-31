@@ -4,7 +4,12 @@ Todos los cambios relevantes del proyecto (comercial, arquitectura y aplicación
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y sirve tanto para el historial en Git como para los snapshots hacia NotebookLM.
 
 ## [Unreleased]
+## [2.0.0] - 2026-12-31
 ### Agregado
+- **Lanzamiento a Producción — MoveFlow v2.0.0:**
+  - **Seguridad y resiliencia:** rate-limit en `/api/auth/login` y `/api/auth/register-tenant`, cabeceras HTTPS endurecidas en `app/Caddyfile` (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) y backups automáticos diarios con retención de 14 días en VPS.
+  - **Autoservicio 100% móvil (sin PC):** visor nativo de **WhatsApp QR** con reconexión/desvinculación (`WhatsappQrDialog`), **Editor de Tarifario** completo en vivo (`PricingManagerScreen`) y **Cambio de contraseña** desde *Ajustes → General*.
+  - **Repositorio público en GitHub (`Evecchio/MoveFlow`):** instalador universal `app/install_moveflow.sh` y `cloud-init` conectados a la URL real de GitHub para despliegue Zero-Ops autónomo.
 - **MoveFlow v1.3.0 — Infraestructura 100% Autónoma (Zero-Ops):**
   - URL de servidor dinámica en vivo (`SessionStore.serverUrl`) editable desde Login y Ajustes sin recompilar el APK.
   - Asistente nativo `ServerSetupScreen.kt` + `ServerProvisioner.kt` con 3 modos: **Conectar** (URL HTTPS + prueba de latencia y comando universal `app/install_moveflow.sh`), **Mi VPS (SSH)** (instalación directa desde el celular vía `jsch` con IP/usuario/contraseña que se descarta al finalizar) y **Crear VPS** (aprovisionamiento automático en **Hetzner Cloud** o **DigitalOcean** con `cloud-init` y selector de escala Inicial/Crecimiento/Flota Grande).

@@ -1658,8 +1658,25 @@ async def health(db: Session = Depends(get_db)):
     }
 
 
+# ---------------------------------------------------------------------------
+# Rate Limiter liviano en memoria para endpoints de autenticación
+# ---------------------------------------------------------------------------
+_AUTH_HITS: dict[str, list[float]] = {}
+
+
+def _check_auth_rate_limit(request: Request, max_requests: int = 15, window_seconds: int = 60) -> None:
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")).split(",")[0].strip()
+    now = time.time()
+    hits = [t for t in _AUTH_HITS.get(ip, []) if now - t < window_seconds]
+    if len(hits) >= max_requests:
+        raise HTTPException(status_code=429, detail="Demasiados intentos. Esperá un minuto y volvé a probar.")
+    hits.append(now)
+    _AUTH_HITS[ip] = hits
+
+
 @app.post("/api/auth/login")
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    _check_auth_rate_limit(request)
     user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
     if not user:
         user = db.query(User).filter(User.email == payload.email.strip()).first()

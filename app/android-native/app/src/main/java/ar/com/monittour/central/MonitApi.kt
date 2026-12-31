@@ -309,6 +309,56 @@ class MonitApi(private val baseUrlProvider: () -> String = { BuildConfig.API_BAS
     suspend fun getSystemStatus(token: String): SystemStatusInfo =
         JsonParsers.parseSystemStatus(requestJson("GET", "/api/admin/system/status", token = token))
 
+    suspend fun getWhatsappStatus(token: String): WaStatusInfo =
+        JsonParsers.parseWaStatus(requestJson("GET", "/api/whatsapp/status", token = token))
+
+    suspend fun logoutWhatsapp(token: String) {
+        requestJson("POST", "/api/whatsapp/logout", token = token)
+    }
+
+    suspend fun changePassword(token: String, currentPassword: String, newPassword: String) {
+        val payload = JSONObject()
+            .put("current_password", currentPassword)
+            .put("new_password", newPassword)
+        requestJson("POST", "/api/auth/change-password", token = token, body = payload)
+    }
+
+    suspend fun getPricing(token: String): List<PricingRuleItem> {
+        val res = requestJson("GET", "/api/admin/pricing", token = token)
+        return JsonParsers.mapArray(res.optJSONArray("pricing_rules"), JsonParsers::parsePricingRule)
+    }
+
+    suspend fun savePricingRule(
+        token: String,
+        id: Int?,
+        zoneOrService: String,
+        vehicleType: String,
+        basePrice: Double,
+        perKmExtra: Double,
+        currency: String
+    ) = withContext(Dispatchers.IO) {
+        val item = JSONObject()
+            .put("zone_or_service", zoneOrService)
+            .put("vehicle_type", vehicleType)
+            .put("base_price", basePrice)
+            .put("per_km_extra", perKmExtra)
+            .put("currency", currency)
+        if (id != null && id > 0) item.put("id", id)
+        val arr = org.json.JSONArray().put(item)
+        val req = Request.Builder()
+            .url("$baseUrl/api/admin/pricing")
+            .header("Authorization", "Bearer $token")
+            .put(arr.toString().toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("No se pudo guardar la tarifa (HTTP ${resp.code})")
+        }
+    }
+
+    suspend fun deletePricingRule(token: String, ruleId: Int) {
+        requestJson("DELETE", "/api/admin/pricing/$ruleId", token = token)
+    }
+
     suspend fun probeServer(url: String): Pair<Long, HealthInfo> = withContext(Dispatchers.IO) {
         val clean = url.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }
         val t0 = System.currentTimeMillis()
