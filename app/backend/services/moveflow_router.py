@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import re
+import shutil
 import time
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -655,6 +657,29 @@ def build_moveflow_router(create_access_token, require_admin):
             "avg_rating": avg_rating,
             "pending_followups": followups[:10],
             "top_customers": top_list[:5],
+        }
+
+    # ------------------------------------------------------------------
+    # Diagnóstico de infraestructura del VPS (para Ajustes -> Servidor)
+    # ------------------------------------------------------------------
+    @router.get("/api/admin/system/status")
+    def system_status(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+        disk = shutil.disk_usage(str(settings.DATA_DIR))
+        db_file = settings.DATA_DIR / "monit_tour.db"
+        db_mb = round(db_file.stat().st_size / (1024 * 1024), 2) if db_file.exists() else 0.0
+        tenants_count = db.query(Tenant).count()
+        bookings_count = db.query(Booking).filter(Booking.tenant_id == user.tenant_id).count()
+        customers_count = db.query(Customer).filter(Customer.tenant_id == user.tenant_id).count()
+        return {
+            "app": "MoveFlow",
+            "version": "1.3.0",
+            "public_url": settings.PUBLIC_URL,
+            "disk_free_gb": round(disk.free / (1024 ** 3), 2),
+            "disk_total_gb": round(disk.total / (1024 ** 3), 2),
+            "db_size_mb": db_mb,
+            "tenants_count": tenants_count,
+            "tenant_bookings": bookings_count,
+            "tenant_customers": customers_count,
         }
 
     # ------------------------------------------------------------------

@@ -9,6 +9,13 @@ class SessionStore(context: Context) {
         get() = prefs.getString("token", "") ?: ""
         set(value) { prefs.edit().putString("token", value).apply() }
 
+    var serverUrl: String
+        get() = (prefs.getString("server_url", null) ?: BuildConfig.API_BASE_URL).trim().trimEnd('/')
+        set(value) {
+            val clean = value.trim().trimEnd('/').ifBlank { BuildConfig.API_BASE_URL }
+            prefs.edit().putString("server_url", clean).apply()
+        }
+
     var email: String
         get() = prefs.getString("email", "") ?: ""
         set(value) { prefs.edit().putString("email", value).apply() }

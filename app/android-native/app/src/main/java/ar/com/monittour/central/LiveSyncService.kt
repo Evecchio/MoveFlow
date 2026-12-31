@@ -37,7 +37,7 @@ object LiveEventBus {
 
 class LiveSyncService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val api = MonitApi()
+    private val api by lazy { MonitApi { SessionStore(this).serverUrl } }
     private var webSocket: WebSocket? = null
     private var reconnectJob: Job? = null
     private val notifCounter = AtomicInteger(100)

@@ -11,7 +11,8 @@ import java.io.IOException
 
 object AppUpdater {
     suspend fun downloadAndInstall(context: Context, api: MonitApi, apkPath: String) {
-        val url = if (apkPath.startsWith("http")) apkPath else "${BuildConfig.API_BASE_URL}$apkPath"
+        val base = SessionStore(context).serverUrl
+        val url = if (apkPath.startsWith("http")) apkPath else "$base$apkPath"
         val outFile = withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, "monit-tour.apk")

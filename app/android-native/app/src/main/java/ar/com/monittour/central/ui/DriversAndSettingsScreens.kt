@@ -164,6 +164,8 @@ fun DriversScreen(
 @Composable
 fun SettingsScreen(
     branding: TenantBranding,
+    serverUrl: String,
+    systemStatus: SystemStatusInfo?,
     health: HealthInfo?,
     settings: AdminSettingsInfo?,
     integrations: List<IntegrationItem>,
@@ -171,6 +173,7 @@ fun SettingsScreen(
     bgNotifyEnabled: Boolean,
     appVersion: AppVersionInfo?,
     updatingApk: Boolean,
+    onOpenServerSetup: () -> Unit,
     onSaveBranding: (name: String, accentHex: String) -> Unit,
     onPickLogo: () -> Unit,
     onCreateBrandedShortcut: () -> Unit,
@@ -217,18 +220,35 @@ fun SettingsScreen(
             when (section) {
                 "general" -> {
                     MoveFlowCard {
-                        Text("Estado del servidor 24/7", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Servidor e infraestructura 24/7", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            serverUrl.removePrefix("https://").removePrefix("http://"),
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Text(
                             "WhatsApp: " + if (health?.waConnected == true) "Conectado (${health.waPhone ?: "OK"})" else "Desconectado",
                             color = if (health?.waConnected == true) MonitGreen else MonitAmber,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            "Telegram: " + if (health?.telegramConfigured == true) "@${health.telegramBot ?: "activo"}" else "Sin configurar",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp
-                        )
+                        systemStatus?.let { st ->
+                            Text(
+                                "Disco libre: ${st.diskFreeGb} GB / ${st.diskTotalGb} GB · Base: ${st.dbSizeMb} MB",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenServerSetup,
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Configurar, migrar o crear VPS propio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
 
                     MoveFlowCard {

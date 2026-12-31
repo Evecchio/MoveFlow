@@ -159,6 +159,18 @@ data class CrmOverviewInfo(
     val topCustomers: List<CrmCustomerItem>
 )
 
+data class SystemStatusInfo(
+    val app: String,
+    val version: String,
+    val publicUrl: String,
+    val diskFreeGb: Double,
+    val diskTotalGb: Double,
+    val dbSizeMb: Double,
+    val tenantsCount: Int,
+    val tenantBookings: Int,
+    val tenantCustomers: Int
+)
+
 private fun JSONObject.strOrNull(key: String): String? {
     if (!has(key) || isNull(key)) return null
     val v = optString(key, "").trim()
@@ -353,6 +365,18 @@ object JsonParsers {
         avgRating = obj.doubleOrNull("avg_rating"),
         pendingFollowups = mapArray(obj.optJSONArray("pending_followups"), ::parseCrmFollowup),
         topCustomers = mapArray(obj.optJSONArray("top_customers"), ::parseCrmCustomer)
+    )
+
+    fun parseSystemStatus(obj: JSONObject): SystemStatusInfo = SystemStatusInfo(
+        app = obj.optString("app", "MoveFlow"),
+        version = obj.optString("version", "1.3.0"),
+        publicUrl = obj.optString("public_url", ""),
+        diskFreeGb = obj.optDouble("disk_free_gb", 0.0),
+        diskTotalGb = obj.optDouble("disk_total_gb", 0.0),
+        dbSizeMb = obj.optDouble("db_size_mb", 0.0),
+        tenantsCount = obj.optInt("tenants_count", 1),
+        tenantBookings = obj.optInt("tenant_bookings", 0),
+        tenantCustomers = obj.optInt("tenant_customers", 0)
     )
 
     fun <T> mapArray(arr: JSONArray?, mapper: (JSONObject) -> T): List<T> {

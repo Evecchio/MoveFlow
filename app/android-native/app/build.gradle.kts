@@ -21,6 +21,11 @@ android {
         versionName = appVerName
 
         buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl.trimEnd('/')}\"")
+        buildConfigField(
+            "String",
+            "INSTALLER_SCRIPT_URL",
+            "\"https://raw.githubusercontent.com/fvision/moveflow/main/app/install_moveflow.sh\""
+        )
     }
 
     buildTypes {
@@ -64,5 +69,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.github.mwiede:jsch:0.2.21")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

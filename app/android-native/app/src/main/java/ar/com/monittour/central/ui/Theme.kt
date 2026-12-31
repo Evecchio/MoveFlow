@@ -33,6 +33,8 @@ import androidx.core.graphics.drawable.IconCompat
 import ar.com.monittour.central.BuildConfig
 import ar.com.monittour.central.MainActivity
 import ar.com.monittour.central.R
+import ar.com.monittour.central.SessionStore
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -131,10 +133,12 @@ fun BrandLogoBox(
     size: Dp = 36.dp,
     cornerRadius: Dp = 10.dp
 ) {
-    val fullUrl = remember(logoUrl) {
+    val ctx = LocalContext.current
+    val base = remember(ctx) { SessionStore(ctx).serverUrl }
+    val fullUrl = remember(logoUrl, base) {
         if (logoUrl.isNullOrBlank()) null
         else if (logoUrl.startsWith("http")) logoUrl
-        else "${BuildConfig.API_BASE_URL}$logoUrl"
+        else "$base$logoUrl"
     }
     var bitmap by remember(fullUrl) { mutableStateOf(fullUrl?.let { LogoBitmapCache.get(it) }) }
 
@@ -195,10 +199,11 @@ suspend fun requestBrandedHomeShortcut(
     logoUrl: String?
 ): Boolean {
     if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) return false
+    val base = SessionStore(context).serverUrl
     val fullUrl = when {
         logoUrl.isNullOrBlank() -> null
         logoUrl.startsWith("http") -> logoUrl
-        else -> "${BuildConfig.API_BASE_URL}$logoUrl"
+        else -> "$base$logoUrl"
     }
     val bmp: Bitmap? = if (fullUrl != null) {
         LogoBitmapCache.get(fullUrl) ?: withContext(Dispatchers.IO) {

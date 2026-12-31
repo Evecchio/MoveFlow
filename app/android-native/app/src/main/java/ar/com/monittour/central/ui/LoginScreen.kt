@@ -29,9 +29,11 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun LoginScreen(
     initialEmail: String,
+    serverUrl: String,
     loading: Boolean,
     error: String?,
     onPreviewAccent: (String) -> Unit = {},
+    onOpenServerSetup: () -> Unit = {},
     onLogin: (String, String) -> Unit,
     onRegister: (companyName: String, email: String, password: String, accentHex: String) -> Unit
 ) {
@@ -200,6 +202,20 @@ fun LoginScreen(
                             fontSize = 15.sp
                         )
                     }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+
+                TextButton(
+                    onClick = onOpenServerSetup,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val shortHost = serverUrl.removePrefix("https://").removePrefix("http://")
+                    Text(
+                        "Servidor: $shortHost · Cambiar / Crear VPS",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

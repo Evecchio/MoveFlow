@@ -14,7 +14,10 @@ import java.util.concurrent.TimeUnit
 
 class UnauthorizedException : IOException("Sesión expirada")
 
-class MonitApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
+class MonitApi(private val baseUrlProvider: () -> String = { BuildConfig.API_BASE_URL }) {
+    private val baseUrl: String
+        get() = baseUrlProvider().trim().trimEnd('/')
+
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -302,6 +305,21 @@ class MonitApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
 
     suspend fun getCrmOverview(token: String): CrmOverviewInfo =
         JsonParsers.parseCrmOverview(requestJson("GET", "/api/admin/crm/overview", token = token))
+
+    suspend fun getSystemStatus(token: String): SystemStatusInfo =
+        JsonParsers.parseSystemStatus(requestJson("GET", "/api/admin/system/status", token = token))
+
+    suspend fun probeServer(url: String): Pair<Long, HealthInfo> = withContext(Dispatchers.IO) {
+        val clean = url.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }
+        val t0 = System.currentTimeMillis()
+        val req = Request.Builder().url("$clean/api/health").get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("Servidor respondió HTTP ${resp.code}")
+            val ms = System.currentTimeMillis() - t0
+            ms to JsonParsers.parseHealth(JSONObject(raw))
+        }
+    }
 
     fun buildAdminWsUrl(token: String): String {
         val wsBase = baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")

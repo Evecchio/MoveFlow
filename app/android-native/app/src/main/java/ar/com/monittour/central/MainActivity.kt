@@ -42,11 +42,13 @@ class MainActivity : ComponentActivity() {
         requestNotificationsIfNeeded()
 
         val store = SessionStore(this)
-        val api = MonitApi()
+        val api = MonitApi { store.serverUrl }
 
         setContent {
             var darkMode by remember { mutableStateOf(store.darkMode) }
             var bgNotify by remember { mutableStateOf(store.bgNotifyEnabled) }
+            var serverUrl by remember { mutableStateOf(store.serverUrl) }
+            var showServerSetup by remember { mutableStateOf(false) }
             var token by remember { mutableStateOf(store.token) }
             var branding by remember { mutableStateOf(store.loadCachedBranding()) }
 
@@ -61,16 +63,36 @@ class MainActivity : ComponentActivity() {
             }
 
             MoveFlowTheme(darkTheme = darkMode, accentHex = branding.accentColor) {
-                if (token.isBlank()) {
+                if (showServerSetup) {
+                    ServerSetupScreen(
+                        currentUrl = serverUrl,
+                        api = api,
+                        onBack = { showServerSetup = false },
+                        onServerSelected = { newUrl ->
+                            val changed = !newUrl.equals(serverUrl, ignoreCase = true)
+                            store.serverUrl = newUrl
+                            serverUrl = newUrl
+                            showServerSetup = false
+                            if (changed) {
+                                LiveSyncService.stop(this@MainActivity)
+                                store.clearSession()
+                                branding = TenantBranding()
+                                token = ""
+                            }
+                        }
+                    )
+                } else if (token.isBlank()) {
                     var loading by remember { mutableStateOf(false) }
                     var error by remember { mutableStateOf<String?>(null) }
                     val scope = rememberCoroutineScope()
 
                     LoginScreen(
                         initialEmail = store.email,
+                        serverUrl = serverUrl,
                         loading = loading,
                         error = error,
                         onPreviewAccent = { hex -> branding = branding.copy(accentColor = hex) },
+                        onOpenServerSetup = { showServerSetup = true },
                         onLogin = { email, password ->
                             scope.launch {
                                 loading = true
@@ -119,7 +141,9 @@ class MainActivity : ComponentActivity() {
                     MainShell(
                         api = api,
                         token = token,
+                        serverUrl = serverUrl,
                         branding = branding,
+                        onOpenServerSetup = { showServerSetup = true },
                         onBrandingUpdated = {
                             branding = it
                             store.saveBranding(it)
@@ -168,7 +192,9 @@ class MainActivity : ComponentActivity() {
 private fun MainShell(
     api: MonitApi,
     token: String,
+    serverUrl: String,
     branding: TenantBranding,
+    onOpenServerSetup: () -> Unit,
     onBrandingUpdated: (TenantBranding) -> Unit,
     darkMode: Boolean,
     bgNotifyEnabled: Boolean,
@@ -190,6 +216,7 @@ private fun MainShell(
     var drivers by remember { mutableStateOf<List<DriverItem>>(emptyList()) }
     var integrations by remember { mutableStateOf<List<IntegrationItem>>(emptyList()) }
     var health by remember { mutableStateOf<HealthInfo?>(null) }
+    var systemStatus by remember { mutableStateOf<SystemStatusInfo?>(null) }
     var settings by remember { mutableStateOf<AdminSettingsInfo?>(null) }
     var appVersion by remember { mutableStateOf<AppVersionInfo?>(null) }
 
@@ -224,6 +251,7 @@ private fun MainShell(
             runCatching { api.getCrmOverview(token) }.getOrNull()?.let { crmOverview = it }
             drivers = api.getDrivers(token)
             health = api.getHealth()
+            runCatching { api.getSystemStatus(token) }.getOrNull()?.let { systemStatus = it }
             settings = api.getSettings(token)
             runCatching { api.getBranding(token) }.getOrNull()?.let { onBrandingUpdated(it) }
             runCatching { api.getIntegrations(token) }.getOrNull()?.let { integrations = it }
@@ -489,6 +517,8 @@ private fun MainShell(
 
                 3 -> SettingsScreen(
                     branding = branding,
+                    serverUrl = serverUrl,
+                    systemStatus = systemStatus,
                     health = health,
                     settings = settings,
                     integrations = integrations,
@@ -496,6 +526,7 @@ private fun MainShell(
                     bgNotifyEnabled = bgNotifyEnabled,
                     appVersion = appVersion,
                     updatingApk = updatingApk,
+                    onOpenServerSetup = onOpenServerSetup,
                     onSaveBranding = { name, color ->
                         scope.launch {
                             runCatching { api.updateBranding(token, name, color) }

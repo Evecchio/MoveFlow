@@ -5,6 +5,10 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ## [Unreleased]
 ### Agregado
+- **MoveFlow v1.3.0 — Infraestructura 100% Autónoma (Zero-Ops):**
+  - URL de servidor dinámica en vivo (`SessionStore.serverUrl`) editable desde Login y Ajustes sin recompilar el APK.
+  - Asistente nativo `ServerSetupScreen.kt` + `ServerProvisioner.kt` con 3 modos: **Conectar** (URL HTTPS + prueba de latencia y comando universal `app/install_moveflow.sh`), **Mi VPS (SSH)** (instalación directa desde el celular vía `jsch` con IP/usuario/contraseña que se descarta al finalizar) y **Crear VPS** (aprovisionamiento automático en **Hetzner Cloud** o **DigitalOcean** con `cloud-init` y selector de escala Inicial/Crecimiento/Flota Grande).
+  - Diagnóstico de infraestructura en vivo (`GET /api/admin/system/status`: espacio libre en disco, tamaño de base y estado WhatsApp).
 - **MoveFlow v1.2.0 — Módulo CRM Comercial Completo:**
   - Backend (`models.py`, `seed.py`, `moveflow_router.py`): nuevos campos de cliente (`email`, `company`, `tags`, `notes` con migración automática) y endpoints `/api/admin/crm/customers`, `/api/admin/crm/customers/{id}` (ficha editable + historial) y `/api/admin/crm/overview` (KPIs de conversión, facturación, seguimientos pendientes y top clientes).
   - App Android nativa (`CrmScreen.kt`, `MainActivity.kt`): pestaña **CRM** con barra segmentada simétrica 33/33/33 (`Chats · Clientes · Resumen`), buscador y filtros por etiqueta (`VIP`, `Corporativo`, `Hotel`, `Recurrente`, `Aeropuerto`), **Ficha de Cliente** editable con KPIs e historial de viajes, y **Resumen** comercial con grilla 2×2 de KPIs, seguimiento de presupuestos y top clientes.
